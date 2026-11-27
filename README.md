@@ -4,12 +4,14 @@ Assistente conversacional para análise de crédito de clientes PF e PJ. Consult
 
 A versão atual funciona localmente com Python e uma interface em HTML, CSS e JavaScript. A geração de respostas utiliza a API do Gemini. Autenticação e publicação da aplicação na nuvem são etapas pendentes.
 
+A interface Friedman reúne a conversa, os gráficos e o acesso aos materiais em um ambiente com menu lateral e mascote animado. O histórico lateral permite buscar e reabrir conversas separadas; o movimento pode ser pausado. Os recursos visuais são servidos pela própria aplicação, sem fontes ou bibliotecas externas.
+
 ## Funcionalidades
 
 - Consultas de saldo, inadimplência, contratos, concessões, propostas, renegociações e safras por ferramentas de leitura.
 - Recuperação textual de regras com identificação do documento, seção e páginas, mantida internamente para conferência.
 - Continuação de perguntas por indicador, período, público e filial.
-- Gráficos de linhas e colunas agrupadas, com painéis separados para PF e PJ, rótulos de dados e valores por mês.
+- Gráficos de linhas e colunas agrupadas, com PF/PJ no mesmo painel ou em painéis separados. Painéis da mesma resposta compartilham a escala, ajustada a partir de zero, com rótulos e valores por mês. Linhas são o padrão para evolução temporal; colunas, para comparação em uma referência.
 - Histórico local de mensagens, gráficos e contexto, preservado ao atualizar a página ou reiniciar o servidor. Retenção de sete dias de inatividade.
 
 O agente consulta somente as fontes disponibilizadas à aplicação. Não possui busca na internet nem ferramenta para executar SQL livre. As consultas são fixas e parametrizadas; a conexão analítica é somente leitura.
@@ -40,7 +42,7 @@ A configuração solicita a chave com entrada oculta e a grava no `.env`, ignora
 
 Abra [http://localhost:8501](http://localhost:8501) e mantenha o processo em execução. Para iniciar novamente, basta executar o último comando. Uma porta alternativa pode ser indicada com `--porta 8502`.
 
-Use sempre o mesmo navegador e endereço para recuperar a conversa: `localhost` e `127.0.0.1` possuem cookies separados. O botão **Nova conversa** limpa a sessão atual. O histórico fica em `.tools/chat/conversas.sqlite`, também ignorado pelo Git.
+Use sempre o mesmo navegador e endereço para recuperar suas conversas: `localhost` e `127.0.0.1` possuem cookies separados. **Nova conversa** inicia uma análise separada e preserva a anterior no histórico lateral. Reabrir uma conversa restaura mensagens, gráficos e contexto. Cada conversa tem retenção de sete dias de inatividade. O histórico fica em `.tools/chat/conversas.sqlite`, também ignorado pelo Git.
 
 ## Exemplos de perguntas
 

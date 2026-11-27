@@ -6,22 +6,54 @@ const send=document.getElementById('enviar');
 const fresh=document.getElementById('nova');
 const error=document.getElementById('erro');
 let csrf='',busy=false;
+let conversaId='',conversas=[];
+const drafts=new Map();
+const historyList=document.getElementById('recentes');
+const historySearch=document.getElementById('busca');
 const reduced=window.matchMedia('(prefers-reduced-motion: reduce)');
 
-function habilitar(){send.disabled=busy||!csrf||!input.value.trim();fresh.disabled=busy||!csrf;input.disabled=busy;}
+function habilitar(){send.disabled=busy||!csrf||!input.value.trim();fresh.disabled=busy||!csrf;input.disabled=busy;
+  if(historyList)for(const button of historyList.children)button.disabled=busy||!csrf;}
 function ajustar(){input.style.height='auto';input.style.height=Math.min(input.scrollHeight,168)+'px';habilitar();}
 function falha(text){error.textContent=text;error.hidden=!text;}
+function listarHistorico(data){
+  if(data?.conversa_id)conversaId=data.conversa_id;
+  if(data?.conversas)conversas=data.conversas;
+  const title=document.getElementById('titulo-conversa');
+  if(title)title.textContent=conversas.find(c=>c.conversa_id===conversaId)?.titulo||'Análise da carteira de crédito';
+  if(!historyList)return;
+  const term=(historySearch?.value||'').trim().toLocaleLowerCase('pt-BR');historyList.replaceChildren();
+  for(const item of conversas){
+    if(term&&!item.titulo.toLocaleLowerCase('pt-BR').includes(term))continue;
+    const button=document.createElement('button');button.type='button';button.textContent=item.titulo;button.title=item.titulo;
+    if(item.conversa_id===conversaId){button.className='selecionada';button.setAttribute('aria-current','page');}
+    button.addEventListener('click',()=>abrirConversa(item.conversa_id));historyList.append(button);
+  }
+  const empty=document.getElementById('sem-perguntas');
+  if(empty){empty.hidden=historyList.children.length>0;empty.textContent=term?'Nenhuma conversa encontrada.':'Suas conversas aparecerão aqui.';}
+  habilitar();
+}
+function estadoVisual(state){
+  log.replaceChildren();app.classList.remove('em-conversa');
+  for(const m of state.mensagens)mostrar(m.papel,m.texto,m.grafico,m.graficos);
+  listarHistorico(state);
+}
+async function abrirConversa(id){
+  if(busy||!csrf)return;
+  drafts.set(conversaId,input.value);busy=true;habilitar();falha('');
+  try{const state=await chamar('/api/abrir',{conversa_id:id});estadoVisual(state);input.value=drafts.get(id)||'';rolar();}
+  catch(e){falha(e.message);}
+  finally{busy=false;ajustar();}
+}
 function mostrar(papel,texto,grafico,graficos){
   app.classList.add('em-conversa');
   const article=document.createElement('article');article.className='mensagem '+papel;
-  const label=document.createElement('div');label.className='rotulo';label.textContent=papel==='usuario'?'Você':'Assistente';
+  const label=document.createElement('div');label.className='rotulo';label.textContent=papel==='usuario'?'Você':'Friedman';
   const content=document.createElement('div');content.className='texto';
   if(papel==='assistente')content.append(renderizarMensagem(document,texto));
   else content.textContent=texto;
   article.append(label,content);
-  if(papel==='assistente')for(const data of graficos||(grafico?[grafico]:[])){
-    const chart=renderizarGrafico(document,data);if(chart)article.append(chart);
-  }
+  if(papel==='assistente')article.append(...renderizarGraficos(document,graficos||(grafico?[grafico]:[])));
   log.append(article);return article;
 }
 function rolar(){log.lastElementChild?.scrollIntoView({behavior:reduced.matches?'instant':'smooth',block:'end'});}
@@ -33,28 +65,39 @@ function esperando(){
 async function chamar(path,body){
   const options=body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)};
   const response=await fetch(path,options);
-  const data=await response.json();
-  if(!response.ok)throw new Error(data.erro||'Não foi possível concluir a solicitação.');
+  const invalid='Não foi possível ler a resposta do servidor. Tente novamente.';
+  let data;
+  try{data=await response.json();if(!data||typeof data!=='object'||Array.isArray(data))throw new Error();}
+  catch{throw new Error(invalid);}
+  if(!response.ok)throw new Error(typeof data.erro==='string'?data.erro:'Não foi possível concluir a solicitação.');
+  if(path==='/api/mensagem'&&(typeof data.mensagem!=='string'||!data.mensagem.trim()))throw new Error(invalid);
+  if(path==='/api/nova'&&(!Array.isArray(data.mensagens)||data.mensagens.length!==0))throw new Error(invalid);
+  if(data.conversas!==undefined&&(!Array.isArray(data.conversas)||data.conversas.some(c=>!c||typeof c.conversa_id!=='string'||!c.conversa_id||typeof c.titulo!=='string')))throw new Error(invalid);
+  if(path==='/api/abrir'&&(typeof data.conversa_id!=='string'||!Array.isArray(data.mensagens)||data.mensagens.some(m=>!m||!['usuario','assistente'].includes(m.papel)||typeof m.texto!=='string')))throw new Error(invalid);
+  if(path==='/api/conversa'&&(typeof data.csrf!=='string'||!data.csrf||!Array.isArray(data.mensagens)||
+    data.mensagens.some(m=>!m||!['usuario','assistente'].includes(m.papel)||typeof m.texto!=='string')))throw new Error(invalid);
   return data;
 }
 async function iniciar(){
-  try{const state=await chamar('/api/conversa');csrf=state.csrf;state.mensagens.forEach(m=>mostrar(m.papel,m.texto,m.grafico,m.graficos));habilitar();if(state.mensagens.length)rolar();}
+  try{const state=await chamar('/api/conversa');csrf=state.csrf;estadoVisual(state);habilitar();if(state.mensagens.length)rolar();}
   catch{falha('Não foi possível conectar. Atualize a página ou confira se o servidor local está ativo.');}
 }
 document.getElementById('formulario').addEventListener('submit',async event=>{
   event.preventDefault();const question=input.value.trim();if(busy||!csrf||!question)return;
   busy=true;falha('');const sent=mostrar('usuario',question);input.value='';ajustar();const wait=esperando();
-  try{const answer=await chamar('/api/mensagem',{mensagem:question});wait.remove();mostrar('assistente',answer.mensagem,answer.grafico,answer.graficos);rolar();}
-  catch(e){wait.remove();sent.remove();falha(e instanceof TypeError?'A conexão foi interrompida. Confira o servidor local antes de tentar novamente.':e.message);input.value=question;}
+  try{const answer=await chamar('/api/mensagem',{mensagem:question,...(conversaId?{conversa_id:conversaId}:{})});wait.remove();mostrar('assistente',answer.mensagem,answer.grafico,answer.graficos);listarHistorico(answer);rolar();}
+  catch(e){wait.remove();sent.remove();if(!log.children.length)app.classList.remove('em-conversa');falha(e instanceof TypeError?'A conexão foi interrompida. Confira o servidor local antes de tentar novamente.':e.message);input.value=question;}
   finally{busy=false;ajustar();if(window.matchMedia('(hover:hover)').matches)input.focus();}
 });
 input.addEventListener('input',ajustar);
 input.addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();if(!send.disabled)document.getElementById('formulario').requestSubmit();}});
 fresh.addEventListener('click',async()=>{
   if(busy||!csrf)return;busy=true;habilitar();falha('');
-  try{await chamar('/api/nova',{});log.replaceChildren();app.classList.remove('em-conversa');input.value='';window.scrollTo({top:0,behavior:'instant'});}
+  try{const state=await chamar('/api/nova',{});drafts.set(conversaId,input.value);estadoVisual(state);input.value='';window.scrollTo({top:0,behavior:'instant'});}
   catch(e){falha(e.message);}
   finally{busy=false;ajustar();}
 });
 document.querySelectorAll('[data-pergunta]').forEach(button=>button.addEventListener('click',()=>{if(busy)return;input.value=button.dataset.pergunta;ajustar();input.focus();}));
+historySearch?.addEventListener('input',()=>listarHistorico());
+document.addEventListener?.('friedman:filtrar',()=>listarHistorico());
 habilitar();iniciar();
