@@ -18,6 +18,7 @@ def main(argv=None):
     search.add_argument('pergunta');search.add_argument('--limite',type=int,default=5)
     search.add_argument('--metodo',choices=['textual','semantica','hibrida'],default='textual')
     actions.add_parser('preparar-modelo',help='Baixa os pesos públicos do modelo opcional de embeddings')
+    actions.add_parser('preparar-reranker',help='Baixa o cross-encoder opcional de revisão fixa')
     preview=actions.add_parser('servir',help='Abre prévia local do PDF e da planilha')
     preview.add_argument('--porta',type=int,default=8501)
     tools=actions.add_parser('consultar',help='Executa uma ferramenta fixa de leitura').add_subparsers(dest='ferramenta',required=True)
@@ -38,6 +39,9 @@ def main(argv=None):
         if action=='servir':
             from fontes.previa import servir
             servir(**args);return 0
+        elif action=='preparar-reranker':
+            from fontes.rerank import preparar_reranker
+            result={'status':'ok',**preparar_reranker()}
         elif action=='preparar-modelo':
             from fontes.embeddings import preparar_modelo
             result={'status':'ok',**preparar_modelo()}

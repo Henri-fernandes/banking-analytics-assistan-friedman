@@ -9,10 +9,12 @@ A interface Friedman reúne a conversa, os gráficos e o acesso aos materiais em
 ## Funcionalidades
 
 - Consultas de saldo, inadimplência, contratos, concessões, propostas, renegociações e safras por ferramentas de leitura.
-- Recuperação textual de regras com identificação do documento, seção e páginas, mantida internamente para conferência.
+- Recuperação textual de regras com documento, seção, páginas e versão; as referências ficam recolhidas em **Fontes consultadas**.
+- Busca híbrida opcional: BM25/FTS5, embeddings locais, fusão RRF, índice Qdrant local e reranker em CPU.
 - Continuação de perguntas por indicador, período, público e filial.
 - Gráficos de linhas e colunas agrupadas, com PF/PJ no mesmo painel ou em painéis separados. Painéis da mesma resposta compartilham a escala, ajustada a partir de zero, com rótulos e valores por mês. Linhas são o padrão para evolução temporal; colunas, para comparação em uma referência.
 - Histórico local de mensagens, gráficos e contexto, preservado ao atualizar a página ou reiniciar o servidor. Retenção de sete dias de inatividade.
+- Proteção contra reenvio duplicado de perguntas, validação da versão das fontes e rastros locais de execução sem texto de conversa ou credenciais.
 
 O agente consulta somente as fontes disponibilizadas à aplicação. Não possui busca na internet nem ferramenta para executar SQL livre. As consultas são fixas e parametrizadas; a conexão analítica é somente leitura.
 
@@ -78,10 +80,63 @@ O primeiro comando retorna numerador de R$ 28.800,00 e denominador de R$ 318.300
 
 Dependências principais: `openpyxl` e `pypdf`, com SQLite e HTTP da biblioteca padrão do Python. A busca documental padrão é textual. Os módulos opcionais de busca semântica utilizam `requirements-embeddings.txt` e pesos preparados separadamente; não são necessários para executar o chat.
 
+## Recuperação opcional
+
+Para experimentar a recuperação híbrida no mesmo chat:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-rag.txt
+.\.venv\Scripts\python.exe -m fontes preparar-modelo
+.\.venv\Scripts\python.exe -m fontes preparar-reranker
+.\.venv\Scripts\python.exe -m assistente servir --metodo-busca hibrida --qdrant-local --rerank
+```
+
+A preparação baixa pesos públicos de revisões fixas e registra seus hashes em `.tools/modelos/`. A consulta utiliza esses pesos locais; não baixa modelos silenciosamente nem pesquisa na web. O cross-encoder opcional ocupa cerca de 570 MB só em pesos e exige memória adicional durante a execução. Para usar a busca híbrida sem reranker, omita sua preparação e `--rerank`.
+
+O Qdrant deste comando funciona em memória, com índice reconstruído das fontes locais. IDs estáveis evitam duplicação no reprocessamento; filtros restringem a consulta ao escopo e à versão configurados. Isso não implementa autenticação ou RLS corporativo. Qdrant Cloud ainda não foi conectado.
+
+Em uma comparação local com oito perguntas adicionais, o reranker colocou a seção esperada em primeiro lugar em sete casos, com mediana de aproximadamente 2,6 segundos por busca. Os três métodos recuperaram a seção esperada entre os três primeiros resultados nos oito casos. É uma amostra pequena; o método textual permanece como padrão. A recuperação densa ainda não possui limiar de abstenção calibrado.
+
+## Memória e execução
+
+O histórico persistido guarda a conversa completa dentro de seu limite. Para montar o contexto do modelo, o agente seleciona os últimos três turnos e um recorte estruturado das consultas citadas. As versões dos arquivos são conferidas antes e durante a pergunta; uma troca de fonte invalida a continuação em vez de misturar versões.
+
+Preferências confirmadas de formato e unidade monetária possuem API local própria (`/api/preferencias`), com validação, exclusão e validade máxima de 90 dias. Elas são vinculadas ao perfil do navegador e não viram fatos financeiros. Ainda não há controles visuais para essas preferências, identidade entre dispositivos ou aprendizagem automática de memória semântica. Os procedimentos ficam no código, identificados por versão.
+
+O transporte Gemini usa temperatura zero e saída limitada a 2.048 tokens por chamada. A aplicação limita a entrada estimada a 12.000 tokens por chamada, o turno a quatro chamadas de modelo e seis ferramentas, com prazo de 60 segundos. A estimativa de contexto não substitui a contagem do provedor e não garante custo de uma conta com faturamento habilitado.
+
+O cliente envia um identificador por pergunta. Resposta e histórico são gravados na mesma transação; repetir esse identificador recupera a resposta, e reutilizá-lo com outro conteúdo gera conflito. Essa garantia cobre o servidor local sequencial e respostas já persistidas. Uma interrupção antes do commit pode exigir nova chamada ao provedor; o identificador de reenvio pendente não é preservado ao fechar a página.
+
+Os rastros em `.tools/traces/execucoes.jsonl` registram versões, etapas, duração e uso informado pelo modelo. Não incluem perguntas, respostas, SQL ou chaves. O arquivo gira em aproximadamente 5 MB, mantendo uma reserva. Não há envio ao Langfuse nesta versão.
+
+## Ferramentas e tarefas locais
+
+O adaptador MCP expõe as mesmas ferramentas de leitura a outro cliente por `stdio`, sem abrir uma porta de rede ou exigir Gemini:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-mcp.txt
+.\.venv\Scripts\python.exe -m assistente mcp
+```
+
+As tarefas administrativas usam uma fila SQLite separada. Por exemplo, para limpar registros expirados:
+
+```powershell
+.\.venv\Scripts\python.exe -m assistente fila --tarefa limpar_memorias --chave limpeza-local-01
+.\.venv\Scripts\python.exe -m assistente worker --uma
+```
+
+A mesma chave não cria outro job. O worker renova sua reserva durante a execução, limita tentativas e recupera tarefas após interrupção. Os handlers disponíveis são limpeza, reconstrução do índice semântico e avaliação de fontes; este último depende dos materiais de avaliação mantidos no ambiente de desenvolvimento. A fila fica em `.tools/jobs/fila.sqlite`. Não há worker em nuvem.
+
 ## Limites da demonstração
+
+Há um entrypoint Streamlit em `app.py` em preparação para testes hospedados. Ele preserva a interface por componente bidirecional e exige autenticação, autorização e serviços remotos configurados. O modelo de segredos está em `deploy/secrets.example.toml`; valores reais ficam exclusivamente no gerenciador de segredos. Dependências dessa implantação estão em `requirements-cloud.txt`.
+
+A ponte foi exercitada em navegador real local com nova conversa, envio, gráfico e recuperação após F5. Essa prova utilizou um modelo controlado; **não é evidência de implantação em nuvem**. Conexões reais Qdrant/Langfuse/PostgreSQL, configuração OIDC, recursos no host e validação com o computador desligado permanecem pendentes. O adapter PostgreSQL requer schema privado `friedman` e TLS; grants/RLS e operação remota ainda precisam ser verificados.
 
 - A prévia atende uma consulta por vez, em loopback, sem autenticação ou controle de acesso por usuário. Não é uma implantação para uso corporativo.
 - O limite atual é de dez turnos concluídos por conversa. Ao atingir esse limite, inicie uma nova conversa.
 - Perguntas, histórico limitado, trechos e resultados consultados são enviados ao Gemini para gerar respostas. Utilize apenas os materiais fictícios desta demonstração.
 - A interpretação do recorte, a escolha das ferramentas e o texto dependem do modelo. Referências válidas e formato correto não garantem fidelidade de toda resposta; os resultados devem ser conferidos nas fontes.
+- Os guardrails conferem argumentos, versões, citações e alguns vínculos entre valores financeiros, campos e públicos. Não são uma prova de suporte semântico de toda frase nem uma defesa completa contra prompt injection.
 - Sem chave, cota ou disponibilidade do provedor, o chat informa a limitação. As consultas diretas à camada `fontes/` continuam disponíveis.
+- Publicação no Streamlit, persistência durável, identidade dos usuários, Qdrant Cloud e Langfuse permanecem pendentes de validação dentro do orçamento gratuito.

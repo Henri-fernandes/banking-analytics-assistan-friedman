@@ -2,6 +2,7 @@
 from http.cookies import SimpleCookie,CookieError
 from http.server import BaseHTTPRequestHandler,HTTPServer
 import json
+import hashlib
 import logging
 from pathlib import Path
 import re
@@ -13,6 +14,8 @@ from urllib.parse import urlsplit
 
 from assistente.conversa import Conversa
 from assistente.historico import HistoricoLocal,RETENCAO,ID_CONVERSA,titulo_conversa
+from assistente.proveniencia import fontes_publicas
+from assistente.memoria import PREFERENCIAS
 from fontes.previa import FILES
 
 STATIC=Path(__file__).resolve().parent/'static'
@@ -40,9 +43,11 @@ ERROS={
     'modelo_indisponivel':'A conexão com o assistente falhou ou demorou demais. Sua pergunta permanece no campo para tentar novamente.',
     'resposta_modelo_invalida':'O assistente não devolveu uma resposta completa no formato esperado. Sua pergunta permanece no campo para tentar novamente.',
     'limite_execucao':'Não consegui concluir a análise dentro do limite desta consulta. Tente uma pergunta mais específica.',
+    'limite_tempo':'A consulta excedeu o prazo total. Sua pergunta foi preservada para tentar novamente.',
     'filtro_invalido':'Não consegui definir os filtros desta consulta. Sua pergunta permanece no campo para reformular.',
     'erro_interno':'Não foi possível concluir esta consulta.',
     'historico_indisponivel':'Não foi possível acessar o histórico salvo. Confira o armazenamento local antes de continuar.',
+    'requisicao_conflitante':'Este identificador já foi usado para outra pergunta. Atualize a página antes de continuar.',
 }
 
 class Handler(BaseHTTPRequestHandler):
@@ -105,12 +110,14 @@ class Handler(BaseHTTPRequestHandler):
                                    'mensagens':[],'conversa':None,'estado_agente':None,'acesso':now}
         return sid,self.server.sessions[sid]
 
-    def _salvar(self,sid,session):
+    def _salvar(self,sid,session,requisicao=None):
         saved={k:session[k] for k in ('mensagens','estado_agente','csrf','conversa_id')}
         if self.server.store:
-            self.server.store.salvar(sid,saved)
+            self.server.store.salvar(sid,saved,requisicao=requisicao)
         elif session['mensagens']:
             self.server.archives.setdefault(sid,{})[session['conversa_id']]={**saved,'atualizado':time.time()}
+            if requisicao is not None:
+                self.server.requests[(sid,session['conversa_id'],requisicao['id'])]={**requisicao,'atualizado':time.time()}
 
     def _lista(self,sid):
         if self.server.store: return self.server.store.listar(sid)
@@ -124,13 +131,17 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self._permitido(): self._enviar(403,{'erro':'Endereço não permitido.'});return
         path=urlsplit(self.path).path
-        if path in ('/api/conversa','/api/conversas'):
+        if path in ('/api/conversa','/api/conversas','/api/preferencias'):
             try:
                 sid,s=self._sessao(criar=True)
                 if s is not None: self._salvar(sid,s)
             except ValueError:
                 self._falha_consulta(503,'historico_indisponivel');return
             if s is None: self._enviar(503,{'erro':'Há muitas sessões locais abertas. Tente novamente mais tarde.'});return
+            if path=='/api/preferencias':
+                try: prefs=self.server.store.preferencias(sid) if self.server.store else self.server.preferences.get(sid,{})
+                except ValueError: self._falha_consulta(503,'historico_indisponivel');return
+                self._enviar(200,{'preferencias':prefs,'csrf':s['csrf']},cookie=sid);return
             try: state=self._estado_publico(sid,s)
             except ValueError: self._falha_consulta(503,'historico_indisponivel');return
             self._enviar(200,{'csrf':s['csrf'],**state},cookie=sid);return
@@ -147,7 +158,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._permitido(): self._enviar(403,{'erro':'Endereço não permitido.'});return
         path=urlsplit(self.path).path
-        if path not in ('/api/mensagem','/api/nova','/api/abrir'): self._enviar(404,{'erro':'Página não encontrada.'});return
+        if path not in ('/api/mensagem','/api/nova','/api/abrir','/api/preferencias'): self._enviar(404,{'erro':'Página não encontrada.'});return
         origins={f'http://127.0.0.1:{self.server.server_port}',f'http://localhost:{self.server.server_port}'}
         try: sid,s=self._sessao()
         except ValueError: self._falha_consulta(503,'historico_indisponivel');return
@@ -163,12 +174,26 @@ class Handler(BaseHTTPRequestHandler):
                 if body: raise ValueError()
             elif path=='/api/abrir':
                 if set(body)!={'conversa_id'} or not isinstance(body['conversa_id'],str) or not re.fullmatch(ID_CONVERSA,body['conversa_id']): raise ValueError()
-            elif set(body) not in ({'mensagem'},{'mensagem','conversa_id'}) or not isinstance(body['mensagem'],str) or not 1<=len(body['mensagem'].strip())<=2000:
+            elif path=='/api/preferencias':
+                if set(body)!={'nome','valor'} or not isinstance(body['nome'],str) or body['nome'] not in PREFERENCIAS or (body['valor'] is not None and (not isinstance(body['valor'],str) or body['valor'] not in PREFERENCIAS[body['nome']])): raise ValueError()
+            elif not {'mensagem'}<=set(body) or set(body)-{'mensagem','conversa_id','requisicao_id'} or not isinstance(body['mensagem'],str) or not 1<=len(body['mensagem'].strip())<=2000:
                 raise ValueError()
             if path=='/api/mensagem' and 'conversa_id' in body and (not isinstance(body['conversa_id'],str) or not re.fullmatch(ID_CONVERSA,body['conversa_id'])):
                 raise ValueError()
+            if path=='/api/mensagem' and 'requisicao_id' in body and ('conversa_id' not in body or not isinstance(body['requisicao_id'],str) or not re.fullmatch(r'[A-Za-z0-9_-]{16,64}',body['requisicao_id'])):
+                raise ValueError()
         except (ValueError,UnicodeError,OSError):
             self._enviar(400,{'erro':'Escreva uma mensagem de até 2.000 caracteres.'});return
+        if path=='/api/preferencias':
+            try:
+                if self.server.store: self.server.store.salvar_preferencia(sid,body['nome'],body['valor'])
+                else:
+                    prefs=self.server.preferences.setdefault(sid,{})
+                    if body['valor'] is None: prefs.pop(body['nome'],None)
+                    else: prefs[body['nome']]=body['valor']
+                self._enviar(200,{'status':'ok'},cookie=sid)
+            except ValueError: self._falha_consulta(503,'historico_indisponivel')
+            return
         if path=='/api/nova':
             cleared={**s,'conversa':None,'mensagens':[],'estado_agente':None,
                      'conversa_id':secrets.token_urlsafe(16) if s['mensagens'] else s['conversa_id']}
@@ -190,10 +215,26 @@ class Handler(BaseHTTPRequestHandler):
         if 'conversa_id' in body and body['conversa_id']!=s['conversa_id']:
             self._enviar(409,{'erro':'A conversa ativa mudou em outra aba. Reabra a conversa pelo histórico antes de enviar.'});return
         try:
+            request_id=body.get('requisicao_id')
+            digest=hashlib.sha256(json.dumps([s['conversa_id'],question],ensure_ascii=False).encode()).hexdigest()
+            if request_id:
+                if self.server.store:
+                    cached=self.server.store.resposta_requisicao(sid,s['conversa_id'],request_id,digest)
+                else:
+                    now=time.time()
+                    self.server.requests={k:v for k,v in self.server.requests.items() if v['atualizado']>=now-RETENCAO}
+                    entry=self.server.requests.get((sid,s['conversa_id'],request_id))
+                    if entry and entry['assinatura']!=digest: raise ValueError('requisicao_conflitante: conteúdo diferente')
+                    cached=entry['resposta'] if entry else None
+                if cached is not None:
+                    self._enviar(200,{**cached,'conversas':self._lista(sid)},cookie=sid);return
             if s['conversa'] is None:
                 conversation=self.server.factory()
                 if s['estado_agente'] is not None: conversation.restaurar_estado(s['estado_agente'])
                 s['conversa']=conversation
+            if hasattr(s['conversa'],'definir_preferencias'):
+                prefs=self.server.store.preferencias(sid) if self.server.store else self.server.preferences.get(sid,{})
+                s['conversa'].definir_preferencias(prefs)
             result=s['conversa'].perguntar(question)
             if result['status']!='ok':
                 code=result['status'];status=429 if code=='cota_esgotada' else 422
@@ -202,15 +243,18 @@ class Handler(BaseHTTPRequestHandler):
             # Projeção explícita: nunca enviar evidências, SQL ou rastros ao navegador.
             message=re.sub(r'\[T\d+E\d+\]','',answer['mensagem']).strip()
             graph={key:result[key] for key in ('grafico','graficos') if key in result}
-            updated={**s,'mensagens':s['mensagens']+[{'papel':'usuario','texto':question},{'papel':'assistente','texto':message,**graph}],
+            sources=fontes_publicas(result.get('evidencias',{}))
+            updated={**s,'mensagens':s['mensagens']+[{'papel':'usuario','texto':question},{'papel':'assistente','texto':message,'fontes':sources,**graph}],
                      'estado_agente':s['conversa'].exportar_estado()}
-            self._salvar(sid,updated)
+            public={'mensagem':message,'tipo':answer['tipo'],'conversa_id':s['conversa_id'],'fontes':sources,**graph}
+            request={'id':request_id,'assinatura':digest,'resposta':public} if request_id else None
+            self._salvar(sid,updated,requisicao=request)
             s.update(updated)
-            self._enviar(200,{'mensagem':message,'tipo':answer['tipo'],'conversa_id':s['conversa_id'],
-                              'conversas':self._lista(sid),**graph},cookie=sid)
+            self._enviar(200,{**public,'conversas':self._lista(sid)},cookie=sid)
         except ValueError as exc:
             if str(exc).startswith('historico_indisponivel:'): s['conversa']=None
-            self._falha_consulta(503,str(exc).split(':')[0])
+            code=str(exc).split(':')[0]
+            self._falha_consulta(409 if code=='requisicao_conflitante' else 503,code)
         except Exception:
             self._falha_consulta(500,'erro_interno')
 
@@ -226,13 +270,13 @@ class Servidor(HTTPServer):
 def criar_servidor(porta=8501,factory=Conversa,armazenamento=None):
     store=HistoricoLocal(armazenamento) if armazenamento else None
     server=Servidor(('127.0.0.1',porta),Handler)
-    server.sessions={};server.archives={};server.factory=factory
+    server.sessions={};server.archives={};server.requests={};server.preferences={};server.factory=factory
     server.store=store
     return server
 
-def servir(porta=8501):
+def servir(porta=8501,metodo_busca='textual',qdrant_local=False,rerank=False):
     if type(porta) is not int or not 1<=porta<=65535: raise ValueError('Porta inválida.')
-    with criar_servidor(porta,armazenamento=HISTORICO) as server:
+    with criar_servidor(porta,factory=lambda:Conversa(metodo_busca=metodo_busca,qdrant_local=qdrant_local,rerank=rerank),armazenamento=HISTORICO) as server:
         print(f'Conversa em http://127.0.0.1:{porta}/',flush=True)
         try: server.serve_forever()
         except KeyboardInterrupt: pass

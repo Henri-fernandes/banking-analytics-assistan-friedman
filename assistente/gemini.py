@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import math
 import urllib.error
 import urllib.request
 
@@ -31,7 +32,10 @@ class SemRedirecionamento(urllib.request.HTTPRedirectHandler):
         raise ValueError('modelo_indisponivel: redirecionamento HTTP recusado')
 
 class Gemini:
-    def __init__(self,chave=None,gratuito=None,config=CONFIG):
+    def __init__(self,chave=None,gratuito=None,config=CONFIG,temperatura=0,max_saida=2048):
+        if type(temperatura) not in (int,float) or not math.isfinite(temperatura) or not 0<=temperatura<=1 or type(max_saida) is not int or not 64<=max_saida<=2048:
+            raise ValueError('configuracao_modelo_invalida: temperatura ou limite de saída inválido')
+        self.parametros={'temperature':temperatura,'maxOutputTokens':max_saida}
         values={}
         if chave is None:
             try:
@@ -47,17 +51,17 @@ class Gemini:
         if not gratuito: raise ValueError('plano_nao_confirmado: use chave de projeto Free sem faturamento; consulte o README')
         self.chave=chave;self.uso={};self.modelo_efetivo=MODELO
 
-    def gerar(self,contents,declaracoes,instrucao):
+    def gerar(self,contents,declaracoes,instrucao,timeout=20):
         payload={'systemInstruction':{'parts':[{'text':instrucao}]},'contents':contents,
                  'tools':[{'functionDeclarations':declaracoes}],
-                 'generationConfig':{'temperature':0,'maxOutputTokens':2048}}
+                 'generationConfig':dict(self.parametros)}
         data=json.dumps(payload,ensure_ascii=False,allow_nan=False).encode('utf-8')
         request=urllib.request.Request(f'https://generativelanguage.googleapis.com/v1beta/models/{MODELO}:generateContent',
                 data=data,headers={'Content-Type':'application/json','x-goog-api-key':self.chave},method='POST')
         try:
             # urlopen mantém o contexto TLS padrão. O handler bloqueia envio da chave a outro host.
             opener=urllib.request.build_opener(SemRedirecionamento())
-            with opener.open(request,timeout=20) as response: raw=response.read(1_000_001)
+            with opener.open(request,timeout=min(20,max(0.1,timeout))) as response: raw=response.read(1_000_001)
         except urllib.error.HTTPError as exc:
             status={400:'requisicao_modelo_invalida',401:'credencial_invalida',403:'acesso_modelo_negado',429:'cota_esgotada'}.get(exc.code,'modelo_indisponivel')
             raise ValueError(status+': chamada interrompida; sem repetição automática') from None

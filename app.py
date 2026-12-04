@@ -1,0 +1,68 @@
+"""Entrypoint Streamlit; o servidor HTTP local não é iniciado na nuvem."""
+import hashlib
+import json
+
+import streamlit as st
+from streamlit.components.v1 import declare_component
+
+from assistente.componente import preparar_componente,versao_componente
+from assistente.nuvem import criar_servico,identidade_autorizada,validar_configuracao
+
+
+@st.cache_resource
+def componente(versao):
+    return declare_component('friedman_conversa',path=str(preparar_componente()))
+
+
+@st.cache_resource
+def servico(fingerprint,_config):
+    from fontes.embeddings import ModeloLocal
+    from fontes.rerank import RerankerLocal
+    return criar_servico(_config,ModeloLocal(),RerankerLocal())
+
+
+def renderizar(backend,identity):
+    response=st.session_state.get('friedman_resposta')
+    request=componente(versao_componente())(resposta=response,key='friedman_visual',default=None)
+    if not isinstance(request,dict) or request.get('id')==(response or {}).get('id'): return
+    if set(request)!={'id','path','body','csrf'} or not isinstance(request['id'],str) or not 16<=len(request['id'])<=64:
+        st.error('Pedido do componente inválido.');return
+    try: status,data=backend.chamar(identity,request['path'],request['body'],request['csrf'])
+    except Exception: status,data=503,{'erro':'O serviço está indisponível. Tente novamente mais tarde.'}
+    st.session_state['friedman_resposta']={'id':request['id'],'status':status,'data':data}
+    st.rerun()
+
+
+def main():
+    st.set_page_config(page_title='Friedman',page_icon='💬',layout='wide')
+    try: config=dict(st.secrets['friedman']);policy=dict(st.secrets['autorizacao'])
+    except (KeyError,FileNotFoundError): st.error('A implantação ainda precisa ser configurada pelo responsável.');st.stop()
+    if not st.user.is_logged_in:
+        st.title('Friedman')
+        st.button('Entrar',on_click=st.login)
+        st.stop()
+    try:
+        user=dict(st.user);user['is_logged_in']=st.user.is_logged_in
+        identity=identidade_autorizada(user,policy)
+        validar_configuracao(config)
+    except ValueError as exc: st.error(str(exc));st.stop()
+    from fontes.embeddings import CACHE
+    from fontes.rerank import CACHE as RERANK_CACHE
+    if not (CACHE/'manifesto.json').exists() or not (RERANK_CACHE/'manifesto.json').exists():
+        st.info('Os modelos desta implantação ainda precisam ser preparados pelo responsável.')
+        if user.get('email') in policy.get('administradores',[]):
+            if st.button('Preparar modelos públicos nesta implantação'):
+                from fontes.embeddings import preparar_modelo
+                from fontes.rerank import preparar_reranker
+                with st.spinner('Preparando os modelos de revisão fixa…'):
+                    preparar_modelo();preparar_reranker()
+                st.rerun()
+        st.stop()
+    fingerprint=hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest()
+    try: backend=servico(fingerprint,config)
+    except Exception: st.error('Não foi possível validar os serviços da implantação. Confira a configuração no servidor.');st.stop()
+    st.button('Sair',on_click=st.logout)
+    renderizar(backend,identity)
+
+
+if __name__=='__main__': main()

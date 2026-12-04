@@ -8,6 +8,16 @@ const error=document.getElementById('erro');
 let csrf='',busy=false;
 let conversaId='',conversas=[];
 const drafts=new Map();
+const pendingRequests=new Map();
+function pedido(question){
+  if(!conversaId)return {mensagem:question};
+  let pending=pendingRequests.get(conversaId);
+  if(!pending||pending.question!==question){
+    const id=window.crypto?.randomUUID?.()||Date.now().toString(36)+'_'+Math.random().toString(36).slice(2)+'_'+Math.random().toString(36).slice(2);
+    pending={question,id};pendingRequests.set(conversaId,pending);
+  }
+  return {mensagem:question,conversa_id:conversaId,requisicao_id:pending.id};
+}
 const historyList=document.getElementById('recentes');
 const historySearch=document.getElementById('busca');
 const reduced=window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -35,7 +45,7 @@ function listarHistorico(data){
 }
 function estadoVisual(state){
   log.replaceChildren();app.classList.remove('em-conversa');
-  for(const m of state.mensagens)mostrar(m.papel,m.texto,m.grafico,m.graficos);
+  for(const m of state.mensagens)mostrar(m.papel,m.texto,m.grafico,m.graficos,m.fontes);
   listarHistorico(state);
 }
 async function abrirConversa(id){
@@ -45,7 +55,7 @@ async function abrirConversa(id){
   catch(e){falha(e.message);}
   finally{busy=false;ajustar();}
 }
-function mostrar(papel,texto,grafico,graficos){
+function mostrar(papel,texto,grafico,graficos,fontes){
   app.classList.add('em-conversa');
   const article=document.createElement('article');article.className='mensagem '+papel;
   const label=document.createElement('div');label.className='rotulo';label.textContent=papel==='usuario'?'Você':'Friedman';
@@ -54,6 +64,20 @@ function mostrar(papel,texto,grafico,graficos){
   else content.textContent=texto;
   article.append(label,content);
   if(papel==='assistente')article.append(...renderizarGraficos(document,graficos||(grafico?[grafico]:[])));
+  if(papel==='assistente'&&Array.isArray(fontes)&&fontes.length){
+    const details=document.createElement('details');details.className='fontes-resposta';
+    const summary=document.createElement('summary');summary.textContent='Fontes consultadas';details.append(summary);
+    for(const fonte of fontes){
+      if(!fonte||typeof fonte.fonte!=='string')continue;
+      const item=document.createElement('p');
+      item.textContent=fonte.fonte+(fonte.secao?' · '+fonte.secao:'')+
+        (Array.isArray(fonte.paginas)?' · páginas '+fonte.paginas.join(', '):'')+
+        (fonte.recorte?.referencia?' · '+fonte.recorte.referencia:'')+
+        (fonte.recorte?.publico?' · '+fonte.recorte.publico:'');
+      details.append(item);
+    }
+    article.append(details);
+  }
   log.append(article);return article;
 }
 function rolar(){log.lastElementChild?.scrollIntoView({behavior:reduced.matches?'instant':'smooth',block:'end'});}
@@ -85,7 +109,7 @@ async function iniciar(){
 document.getElementById('formulario').addEventListener('submit',async event=>{
   event.preventDefault();const question=input.value.trim();if(busy||!csrf||!question)return;
   busy=true;falha('');const sent=mostrar('usuario',question);input.value='';ajustar();const wait=esperando();
-  try{const answer=await chamar('/api/mensagem',{mensagem:question,...(conversaId?{conversa_id:conversaId}:{})});wait.remove();mostrar('assistente',answer.mensagem,answer.grafico,answer.graficos);listarHistorico(answer);rolar();}
+  try{const answer=await chamar('/api/mensagem',pedido(question));pendingRequests.delete(conversaId);wait.remove();mostrar('assistente',answer.mensagem,answer.grafico,answer.graficos,answer.fontes);listarHistorico(answer);rolar();}
   catch(e){wait.remove();sent.remove();if(!log.children.length)app.classList.remove('em-conversa');falha(e instanceof TypeError?'A conexão foi interrompida. Confira o servidor local antes de tentar novamente.':e.message);input.value=question;}
   finally{busy=false;ajustar();if(window.matchMedia('(hover:hover)').matches)input.focus();}
 });

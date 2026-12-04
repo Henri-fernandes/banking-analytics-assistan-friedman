@@ -1,5 +1,6 @@
 """Extração de seções e recuperação textual com evidências de origem."""
 import hashlib
+from io import BytesIO
 import re
 import sqlite3
 import unicodedata
@@ -20,7 +21,7 @@ class Documento:
         self.assinatura=hashlib.sha256(raw).hexdigest()
         self.secoes=[];self.trechos=[]
         try:
-            reader=PdfReader(self.path)
+            reader=PdfReader(BytesIO(raw))
             if len(reader.pages)>100: raise ValueError('PDF excede 100 páginas')
             current=None;intro=[]
             for page_number,page in enumerate(reader.pages,1):

@@ -4,6 +4,7 @@ from contextlib import closing
 import json
 import re
 from pathlib import Path
+from assistente.memoria import PREFERENCIAS
 import sqlite3
 import time
 
@@ -25,20 +26,24 @@ def validar(data):
     return data
 
 class HistoricoLocal:
-    def __init__(self,path):
-        self.path=Path(path)
+    def __init__(self,path,conexao=None):
+        self.path=Path(path) if path is not None else None
+        if self.path is None and conexao is None: raise ValueError('historico_indisponivel: conexão obrigatória')
+        self._conectar=conexao or (lambda:sqlite3.connect(self.path))
         try:
-            self.path.parent.mkdir(parents=True,exist_ok=True)
-            with closing(sqlite3.connect(self.path)) as conn,conn:
+            if self.path is not None: self.path.parent.mkdir(parents=True,exist_ok=True)
+            with closing(self._conectar()) as conn,conn:
                 conn.execute('CREATE TABLE IF NOT EXISTS sessoes (chave TEXT PRIMARY KEY, atualizado REAL NOT NULL, conteudo TEXT NOT NULL)')
                 conn.execute('CREATE TABLE IF NOT EXISTS conversas (chave TEXT NOT NULL, id TEXT NOT NULL, atualizado REAL NOT NULL, titulo TEXT NOT NULL, conteudo TEXT NOT NULL, PRIMARY KEY(chave,id))')
+                conn.execute('CREATE TABLE IF NOT EXISTS requisicoes (chave TEXT NOT NULL, conversa TEXT NOT NULL, id TEXT NOT NULL, assinatura TEXT NOT NULL, atualizado REAL NOT NULL, resposta TEXT NOT NULL, PRIMARY KEY(chave,conversa,id))')
+                conn.execute('CREATE TABLE IF NOT EXISTS preferencias (chave TEXT NOT NULL, nome TEXT NOT NULL, valor TEXT NOT NULL, expira REAL NOT NULL, PRIMARY KEY(chave,nome))')
         except (sqlite3.Error,OSError):
             raise ValueError('historico_indisponivel: não foi possível abrir o histórico local') from None
 
     def carregar(self,sid):
         key=hashlib.sha256(sid.encode()).hexdigest()
         try:
-            with closing(sqlite3.connect(self.path)) as conn,conn:
+            with closing(self._conectar()) as conn,conn:
                 conn.execute('DELETE FROM sessoes WHERE atualizado < ?',(time.time()-RETENCAO,))
                 conn.execute('DELETE FROM conversas WHERE atualizado < ?',(time.time()-RETENCAO,))
                 row=conn.execute('SELECT conteudo FROM sessoes WHERE chave=?',(key,)).fetchone()
@@ -48,36 +53,86 @@ class HistoricoLocal:
         except (sqlite3.Error,OSError,ValueError,TypeError):
             raise ValueError('historico_indisponivel: não foi possível ler o histórico local') from None
 
-    def salvar(self,sid,data):
+    def salvar(self,sid,data,requisicao=None):
         try:
             raw=json.dumps(data,ensure_ascii=False,allow_nan=False)
             if len(raw)>2_000_000: raise ValueError()
             key=hashlib.sha256(sid.encode()).hexdigest()
-            with closing(sqlite3.connect(self.path)) as conn,conn:
+            with closing(self._conectar()) as conn,conn:
                 conn.execute('DELETE FROM sessoes WHERE atualizado < ?',(time.time()-RETENCAO,))
                 conn.execute('DELETE FROM conversas WHERE atualizado < ?',(time.time()-RETENCAO,))
+                conn.execute('DELETE FROM requisicoes WHERE atualizado < ?',(time.time()-RETENCAO,))
                 conn.execute('INSERT INTO sessoes VALUES (?,?,?) ON CONFLICT(chave) DO UPDATE SET atualizado=excluded.atualizado,conteudo=excluded.conteudo',
                              (key,time.time(),raw))
                 if data.get('conversa_id') and data['mensagens']:
                     conn.execute('INSERT INTO conversas VALUES (?,?,?,?,?) ON CONFLICT(chave,id) DO UPDATE SET atualizado=excluded.atualizado,titulo=excluded.titulo,conteudo=excluded.conteudo',
                                  (key,data['conversa_id'],time.time(),titulo_conversa(data),raw))
+                if requisicao is not None:
+                    conn.execute('INSERT INTO requisicoes VALUES (?,?,?,?,?,?)',
+                        (key,data['conversa_id'],requisicao['id'],requisicao['assinatura'],time.time(),
+                         json.dumps(requisicao['resposta'],ensure_ascii=False,allow_nan=False)))
         except (sqlite3.Error,OSError,ValueError,TypeError):
             raise ValueError('historico_indisponivel: não foi possível salvar o histórico local') from None
+
+    def resposta_requisicao(self,sid,conversa,request_id,digest):
+        key=hashlib.sha256(sid.encode()).hexdigest()
+        try:
+            with closing(self._conectar()) as conn:
+                row=conn.execute('SELECT assinatura,resposta FROM requisicoes WHERE chave=? AND conversa=? AND id=? AND atualizado>=?',
+                    (key,conversa,request_id,time.time()-RETENCAO)).fetchone()
+            if row is None: return None
+            if row[0]!=digest: raise ValueError('requisicao_conflitante: identificador já utilizado com outro conteúdo')
+            if len(row[1])>2_000_000: raise json.JSONDecodeError('cache excessivo', '', 0)
+            value=json.loads(row[1])
+            if not isinstance(value,dict) or not {'mensagem','conversa_id'}<=set(value):
+                raise json.JSONDecodeError('cache inválido','',0)
+            return value
+        except (sqlite3.Error,OSError,TypeError,json.JSONDecodeError):
+            raise ValueError('historico_indisponivel: não foi possível recuperar a resposta') from None
 
     def listar(self,sid):
         key=hashlib.sha256(sid.encode()).hexdigest()
         try:
-            with closing(sqlite3.connect(self.path)) as conn:
+            with closing(self._conectar()) as conn:
                 rows=conn.execute('SELECT id,titulo,atualizado FROM conversas WHERE chave=? AND atualizado>=? ORDER BY atualizado DESC,id',
                                   (key,time.time()-RETENCAO)).fetchall()
             return [{'conversa_id':i,'titulo':t,'atualizado':u} for i,t,u in rows]
         except sqlite3.Error:
             raise ValueError('historico_indisponivel: não foi possível listar as conversas') from None
 
+    def salvar_preferencia(self,sid,nome,valor):
+        if not isinstance(nome,str) or nome not in PREFERENCIAS or (valor is not None and (not isinstance(valor,str) or valor not in PREFERENCIAS[nome])):
+            raise ValueError('filtro_invalido: preferência não permitida')
+        key=hashlib.sha256(sid.encode()).hexdigest()
+        try:
+            with closing(self._conectar()) as conn,conn:
+                if valor is None: conn.execute('DELETE FROM preferencias WHERE chave=? AND nome=?',(key,nome))
+                else: conn.execute('INSERT INTO preferencias VALUES(?,?,?,?) ON CONFLICT(chave,nome) DO UPDATE SET valor=excluded.valor,expira=excluded.expira',
+                    (key,nome,valor,time.time()+90*86400))
+        except sqlite3.Error: raise ValueError('historico_indisponivel: não foi possível salvar preferência') from None
+
+    def limpar_expirados(self):
+        removed={}
+        try:
+            with closing(self._conectar()) as conn,conn:
+                for table in ('sessoes','conversas','requisicoes'):
+                    removed[table]=conn.execute(f'DELETE FROM {table} WHERE atualizado < ?',(time.time()-RETENCAO,)).rowcount
+                removed['preferencias']=conn.execute('DELETE FROM preferencias WHERE expira < ?',(time.time(),)).rowcount
+            return removed
+        except sqlite3.Error: raise ValueError('historico_indisponivel: falha na limpeza') from None
+
+    def preferencias(self,sid):
+        key=hashlib.sha256(sid.encode()).hexdigest()
+        try:
+            with closing(self._conectar()) as conn,conn:
+                conn.execute('DELETE FROM preferencias WHERE expira < ?',(time.time(),))
+                return dict(conn.execute('SELECT nome,valor FROM preferencias WHERE chave=?',(key,)))
+        except sqlite3.Error: raise ValueError('historico_indisponivel: não foi possível recuperar preferências') from None
+
     def abrir(self,sid,conversation_id):
         key=hashlib.sha256(sid.encode()).hexdigest()
         try:
-            with closing(sqlite3.connect(self.path)) as conn:
+            with closing(self._conectar()) as conn:
                 row=conn.execute('SELECT conteudo FROM conversas WHERE chave=? AND id=? AND atualizado>=?',
                                  (key,conversation_id,time.time()-RETENCAO)).fetchone()
             if row is None: return None

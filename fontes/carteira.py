@@ -1,6 +1,7 @@
 """Importação da planilha de valores e consultas analíticas somente leitura."""
 import calendar
 import hashlib
+from io import BytesIO
 import math
 import sqlite3
 import time
@@ -32,13 +33,14 @@ def iso(value):
 class Carteira:
     def __init__(self,path):
         self.path=Path(path)
-        self.assinatura=hashlib.sha256(self.path.read_bytes()).hexdigest()
+        raw=self.path.read_bytes()
+        self.assinatura=hashlib.sha256(raw).hexdigest()
         self._conn=sqlite3.connect(':memory:');self._conn.row_factory=sqlite3.Row
         self.contagens={};self._tables={}
         book=None
         try:
-            if self.path.stat().st_size>10_000_000: raise ValueError('Planilha excede 10 MB')
-            book=openpyxl.load_workbook(self.path,read_only=True,data_only=False)
+            if len(raw)>10_000_000: raise ValueError('Planilha excede 10 MB')
+            book=openpyxl.load_workbook(BytesIO(raw),read_only=True,data_only=False)
             if {s.lower() for s in book.sheetnames}!=set(SCHEMA): raise ValueError('Abas diferentes do contrato de dados')
             for sheet in book:
                 name=sheet.title.lower();keys=SCHEMA[name].split();rows=sheet.iter_rows(values_only=True)
