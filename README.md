@@ -129,9 +129,43 @@ A mesma chave não cria outro job. O worker renova sua reserva durante a execuç
 
 ## Limites da demonstração
 
-Há um entrypoint Streamlit em `app.py` em preparação para testes hospedados. Ele preserva a interface por componente bidirecional e exige autenticação, autorização e serviços remotos configurados. O modelo de segredos está em `deploy/secrets.example.toml`; valores reais ficam exclusivamente no gerenciador de segredos. Dependências dessa implantação estão em `requirements-cloud.txt`.
+Para configurar e verificar somente a conexão Langfuse, sem depender dos outros serviços:
 
-A ponte foi exercitada em navegador real local com nova conversa, envio, gráfico e recuperação após F5. Essa prova utilizou um modelo controlado; **não é evidência de implantação em nuvem**. Conexões reais Qdrant/Langfuse/PostgreSQL, configuração OIDC, recursos no host e validação com o computador desligado permanecem pendentes. O adapter PostgreSQL requer schema privado `friedman` e TLS; grants/RLS e operação remota ainda precisam ser verificados.
+```powershell
+.\.venv\Scripts\python.exe -m assistente configurar-langfuse
+.\.venv\Scripts\python.exe -m assistente testar-langfuse
+```
+
+A configuração solicita o Base URL do projeto e as duas chaves com entrada oculta em terminal interativo. Grava `.tools/segredos/langfuse.json`, ignorado pelo Git. Por padrão, não sobrescreve configuração existente; para corrigir, use `configurar-langfuse --atualizar`. Nesse modo, Enter mantém o campo atual e o arquivo só é substituído após validar todos os valores. Public Key e Secret Key devem ser os valores `pk-lf-…` e `sk-lf-…` do mesmo par, não o identificador do projeto. O teste envia um trace sintético sem chamar o Gemini e consulta a Observations API v2 para confirmar o recebimento. `aguardando_ingestao` indica que a leitura ainda não confirmou o trace; esse resultado não comprova integração completa do agente. Na implantação, as chaves continuam sendo configuradas diretamente nos segredos do servidor.
+
+Para verificar o PostgreSQL do Supabase pelo Session pooler:
+
+```powershell
+.\.venv\Scripts\python.exe -m assistente configurar-postgres
+.\.venv\Scripts\python.exe -m assistente testar-postgres --certificado .tools/certificados/supabase-ca.crt
+```
+
+Informe Host, porta 5432, banco, User completo e a senha com entrada oculta. Os valores são enviados ao driver como parâmetros separados; a senha não precisa ser codificada dentro de uma URI. A configuração fica em `.tools/segredos/postgres-admin.json`, ignorada pelo Git. O teste valida TLS e executa somente uma transação de leitura, sem criar tabelas. Essa credencial administrativa serve à configuração inicial; a implantação deve usar um papel com privilégios limitados, preparado e verificado separadamente. `--atualizar` permite corrigir a configuração sem sobrescrevê-la antes da validação.
+
+Baixe o certificado CA em Database Settings → SSL Configuration no painel Supabase e salve-o no caminho indicado por `--certificado`. Esse arquivo é público; a senha permanece na configuração privada. O teste mantém `sslmode=verify-full`, verifica a cadeia de confiança e o nome do servidor e não tenta uma conexão menos segura em caso de falha. Sem `--certificado`, usa as autoridades do sistema, que podem não incluir a CA do pooler Supabase. O runtime de nuvem inclui a CA pública em `deploy/supabase-ca.crt`.
+
+Para preparar o histórico no Supabase com a credencial administrativa já configurada:
+
+```powershell
+.\.venv\Scripts\python.exe -m assistente preparar-postgres --certificado deploy/supabase-ca.crt
+```
+
+O comando aplica migrações versionadas no schema privado `friedman`, cria o papel `friedman_app` com senha aleatória e guarda a credencial em `.tools/segredos/postgres-runtime.json`, ignorado pelo Git. O runtime recebe apenas `SELECT`, `INSERT`, `UPDATE` e `DELETE` nas quatro tabelas de histórico; não cria tabelas nem pode desativar RLS. A senha é transformada em verificador SCRAM no cliente antes do DDL. A reaplicação verifica os checksums, proprietários, políticas e permissões efetivas, e bloqueia divergências. Não edite uma migração já aplicada: acrescente a próxima versão.
+
+A opção administrativa `--renovar-senha` gera uma nova credencial. Um arquivo privado pendente preserva a recuperação se o processo parar entre a alteração no banco e a atualização local; repita a mesma opção para concluir. Essa renovação exige atualizar o segredo do servidor caso exista uma implantação ativa.
+
+As políticas de RLS restringem as linhas pela identidade derivada no backend autenticado, com contexto que termina na transação. Chaves vazias ou fora do formato SHA-256 são recusadas. Essa proteção cobre erros de filtro e acesso cruzado entre usuários; o backend e sua credencial continuam sendo componentes confiáveis. A retenção é aplicada por identidade em acessos e limpeza explícita; a execução periódica remota ainda depende do worker.
+
+O certificado público `deploy/supabase-ca.crt` foi baixado pelo autor no painel Supabase. A integração de nuvem fornece esse arquivo explicitamente; chamadas diretas ao adaptador também devem informar a CA do serviço. A credencial administrativa não deve ser copiada para a implantação.
+
+Para a implantação no Streamlit Community Cloud, use o entrypoint `deploy/streamlit_app.py`. Seu `deploy/requirements.txt` inclui a cadeia de requisitos de nuvem para a instalação automática. O núcleo da interface continua em `app.py`, com componente bidirecional, autenticação, autorização e serviços remotos obrigatórios. O modelo de segredos está em `deploy/secrets.example.toml`; valores reais ficam exclusivamente no gerenciador de segredos. A configuração de empacotamento ainda depende de verificação hospedada.
+
+A ponte foi exercitada em navegador real local com nova conversa, envio, gráfico e recuperação após F5. Essa prova utilizou um modelo controlado; **não é evidência de implantação em nuvem**. As conexões isoladas com Langfuse e PostgreSQL foram confirmadas. Qdrant Cloud, configuração OIDC, recursos no host e validação com o computador desligado permanecem pendentes.
 
 - A prévia atende uma consulta por vez, em loopback, sem autenticação ou controle de acesso por usuário. Não é uma implantação para uso corporativo.
 - O limite atual é de dez turnos concluídos por conversa. Ao atingir esse limite, inicie uma nova conversa.
@@ -139,4 +173,4 @@ A ponte foi exercitada em navegador real local com nova conversa, envio, gráfic
 - A interpretação do recorte, a escolha das ferramentas e o texto dependem do modelo. Referências válidas e formato correto não garantem fidelidade de toda resposta; os resultados devem ser conferidos nas fontes.
 - Os guardrails conferem argumentos, versões, citações e alguns vínculos entre valores financeiros, campos e públicos. Não são uma prova de suporte semântico de toda frase nem uma defesa completa contra prompt injection.
 - Sem chave, cota ou disponibilidade do provedor, o chat informa a limitação. As consultas diretas à camada `fontes/` continuam disponíveis.
-- Publicação no Streamlit, persistência durável, identidade dos usuários, Qdrant Cloud e Langfuse permanecem pendentes de validação dentro do orçamento gratuito.
+- Publicação no Streamlit, identidade dos usuários, Qdrant Cloud e instrumentação completa com Langfuse permanecem pendentes de validação dentro do orçamento gratuito. A conexão Langfuse e a persistência isolada do histórico no PostgreSQL foram verificadas separadamente; isso não comprova a aplicação inteira hospedada.

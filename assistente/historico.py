@@ -26,10 +26,11 @@ def validar(data):
     return data
 
 class HistoricoLocal:
-    def __init__(self,path,conexao=None):
+    def __init__(self,path,conexao=None,inicializar=True):
         self.path=Path(path) if path is not None else None
         if self.path is None and conexao is None: raise ValueError('historico_indisponivel: conexão obrigatória')
         self._conectar=conexao or (lambda:sqlite3.connect(self.path))
+        if not inicializar: return
         try:
             if self.path is not None: self.path.parent.mkdir(parents=True,exist_ok=True)
             with closing(self._conectar()) as conn,conn:
@@ -40,10 +41,13 @@ class HistoricoLocal:
         except (sqlite3.Error,OSError):
             raise ValueError('historico_indisponivel: não foi possível abrir o histórico local') from None
 
+    def _conexao(self,sid=None):
+        return self._conectar()
+
     def carregar(self,sid):
         key=hashlib.sha256(sid.encode()).hexdigest()
         try:
-            with closing(self._conectar()) as conn,conn:
+            with closing(self._conexao(sid)) as conn,conn:
                 conn.execute('DELETE FROM sessoes WHERE atualizado < ?',(time.time()-RETENCAO,))
                 conn.execute('DELETE FROM conversas WHERE atualizado < ?',(time.time()-RETENCAO,))
                 row=conn.execute('SELECT conteudo FROM sessoes WHERE chave=?',(key,)).fetchone()
@@ -58,7 +62,7 @@ class HistoricoLocal:
             raw=json.dumps(data,ensure_ascii=False,allow_nan=False)
             if len(raw)>2_000_000: raise ValueError()
             key=hashlib.sha256(sid.encode()).hexdigest()
-            with closing(self._conectar()) as conn,conn:
+            with closing(self._conexao(sid)) as conn,conn:
                 conn.execute('DELETE FROM sessoes WHERE atualizado < ?',(time.time()-RETENCAO,))
                 conn.execute('DELETE FROM conversas WHERE atualizado < ?',(time.time()-RETENCAO,))
                 conn.execute('DELETE FROM requisicoes WHERE atualizado < ?',(time.time()-RETENCAO,))
@@ -77,7 +81,7 @@ class HistoricoLocal:
     def resposta_requisicao(self,sid,conversa,request_id,digest):
         key=hashlib.sha256(sid.encode()).hexdigest()
         try:
-            with closing(self._conectar()) as conn:
+            with closing(self._conexao(sid)) as conn:
                 row=conn.execute('SELECT assinatura,resposta FROM requisicoes WHERE chave=? AND conversa=? AND id=? AND atualizado>=?',
                     (key,conversa,request_id,time.time()-RETENCAO)).fetchone()
             if row is None: return None
@@ -93,7 +97,7 @@ class HistoricoLocal:
     def listar(self,sid):
         key=hashlib.sha256(sid.encode()).hexdigest()
         try:
-            with closing(self._conectar()) as conn:
+            with closing(self._conexao(sid)) as conn:
                 rows=conn.execute('SELECT id,titulo,atualizado FROM conversas WHERE chave=? AND atualizado>=? ORDER BY atualizado DESC,id',
                                   (key,time.time()-RETENCAO)).fetchall()
             return [{'conversa_id':i,'titulo':t,'atualizado':u} for i,t,u in rows]
@@ -105,16 +109,16 @@ class HistoricoLocal:
             raise ValueError('filtro_invalido: preferência não permitida')
         key=hashlib.sha256(sid.encode()).hexdigest()
         try:
-            with closing(self._conectar()) as conn,conn:
+            with closing(self._conexao(sid)) as conn,conn:
                 if valor is None: conn.execute('DELETE FROM preferencias WHERE chave=? AND nome=?',(key,nome))
                 else: conn.execute('INSERT INTO preferencias VALUES(?,?,?,?) ON CONFLICT(chave,nome) DO UPDATE SET valor=excluded.valor,expira=excluded.expira',
                     (key,nome,valor,time.time()+90*86400))
         except sqlite3.Error: raise ValueError('historico_indisponivel: não foi possível salvar preferência') from None
 
-    def limpar_expirados(self):
+    def limpar_expirados(self,sid=None):
         removed={}
         try:
-            with closing(self._conectar()) as conn,conn:
+            with closing(self._conexao(sid)) as conn,conn:
                 for table in ('sessoes','conversas','requisicoes'):
                     removed[table]=conn.execute(f'DELETE FROM {table} WHERE atualizado < ?',(time.time()-RETENCAO,)).rowcount
                 removed['preferencias']=conn.execute('DELETE FROM preferencias WHERE expira < ?',(time.time(),)).rowcount
@@ -124,7 +128,7 @@ class HistoricoLocal:
     def preferencias(self,sid):
         key=hashlib.sha256(sid.encode()).hexdigest()
         try:
-            with closing(self._conectar()) as conn,conn:
+            with closing(self._conexao(sid)) as conn,conn:
                 conn.execute('DELETE FROM preferencias WHERE expira < ?',(time.time(),))
                 return dict(conn.execute('SELECT nome,valor FROM preferencias WHERE chave=?',(key,)))
         except sqlite3.Error: raise ValueError('historico_indisponivel: não foi possível recuperar preferências') from None
@@ -132,7 +136,7 @@ class HistoricoLocal:
     def abrir(self,sid,conversation_id):
         key=hashlib.sha256(sid.encode()).hexdigest()
         try:
-            with closing(self._conectar()) as conn:
+            with closing(self._conexao(sid)) as conn:
                 row=conn.execute('SELECT conteudo FROM conversas WHERE chave=? AND id=? AND atualizado>=?',
                                  (key,conversation_id,time.time()-RETENCAO)).fetchone()
             if row is None: return None

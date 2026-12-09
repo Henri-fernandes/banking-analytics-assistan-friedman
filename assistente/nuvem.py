@@ -48,7 +48,7 @@ def criar_servico(config,embedding,reranker):
     langfuse=Langfuse(public_key=config['LANGFUSE_PUBLIC_KEY'],secret_key=config['LANGFUSE_SECRET_KEY'],
                       base_url=config['LANGFUSE_BASE_URL'],timeout=5,environment='cloud-validation')
     if not langfuse.auth_check(): raise ValueError('servico_nuvem_indisponivel: Langfuse')
-    store=historico_postgres(config['DATABASE_URL'])
+    store=historico_postgres(config['DATABASE_URL'],certificado=config.get('DATABASE_SSLROOTCERT',ROOT/'deploy/supabase-ca.crt'))
     observer=ObservadorLangfuse(langfuse)
     def factory(identity):
         search=BuscaSemantica(ROOT/'output/pdf/regras_credito_v1.pdf',backend=embedding,
