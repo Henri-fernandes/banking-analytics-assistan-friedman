@@ -1,7 +1,7 @@
 """Memória de trabalho e preferências explícitas; mensagens não viram fatos."""
 import copy
 
-PROCEDIMENTO='friedman-2026-12-02.1'
+PROCEDIMENTO='friedman-2026-12-10.2'
 PREFERENCIAS={'formato_resposta':{'resumido','detalhado'},
               'unidade_monetaria':{'reais','milhares','milhoes'}}
 

@@ -3,22 +3,26 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 ROOT=Path(__file__).resolve().parents[1]
-OBRIGATORIOS=('GEMINI_API_KEY','DATABASE_URL','QDRANT_URL','QDRANT_API_KEY',
+OBRIGATORIOS=('GEMINI_API_KEY','DATABASE_URL',
               'LANGFUSE_PUBLIC_KEY','LANGFUSE_SECRET_KEY','LANGFUSE_BASE_URL','SESSION_SECRET')
 
 
 def validar_configuracao(config):
-    missing=[k for k in OBRIGATORIOS if not isinstance(config.get(k),str) or not config[k].strip()]
+    provider=config.get('VECTOR_BACKEND','qdrant')
+    if provider not in ('qdrant','pgvector'):
+        raise ValueError('configuracao_nuvem_incompleta: provedor vetorial desconhecido')
+    required=OBRIGATORIOS+(('QDRANT_URL','QDRANT_API_KEY') if provider=='qdrant' else ())
+    missing=[k for k in required if not isinstance(config.get(k),str) or not config[k].strip()]
     if missing: raise ValueError('configuracao_nuvem_incompleta: '+', '.join(missing))
     if config.get('GEMINI_FREE_TIER_CONFIRMED') is not True or len(config['SESSION_SECRET'])<32:
         raise ValueError('configuracao_nuvem_incompleta: plano gratuito e segredo de sessão')
-    for name in ('QDRANT_URL','LANGFUSE_BASE_URL'):
+    for name in (('QDRANT_URL',) if provider=='qdrant' else ())+('LANGFUSE_BASE_URL',):
         url=urlsplit(config[name])
         host=url.hostname or ''
         allowed=host.endswith('.cloud.qdrant.io') if name=='QDRANT_URL' else host in ('cloud.langfuse.com','us.cloud.langfuse.com')
         if url.scheme!='https' or url.username or url.password or not allowed:
             raise ValueError('configuracao_nuvem_incompleta: endpoint '+name+' inválido')
-    return dict(config)
+    return {**config,'VECTOR_BACKEND':provider}
 
 
 def identidade_autorizada(user,policy):
@@ -34,25 +38,33 @@ def identidade_autorizada(user,policy):
 
 def criar_servico(config,embedding,reranker):
     config=validar_configuracao(config)
-    from qdrant_client import QdrantClient
     from langfuse import Langfuse
     from assistente.postgres import historico_postgres
     from assistente.servico import ServicoConversa
     from assistente.telemetria_nuvem import ObservadorLangfuse
     from assistente.conversa import Conversa
     from assistente.gemini import Gemini
-    from fontes.qdrant import IndiceQdrant
     from fontes.semantica import BuscaSemantica
-    qdrant=QdrantClient(url=config['QDRANT_URL'],api_key=config['QDRANT_API_KEY'],timeout=10)
-    qdrant.get_collections()  # Falha de serviço não muda silenciosamente para índice local.
+    ca=config.get('DATABASE_SSLROOTCERT',ROOT/'deploy/supabase-ca.crt')
+    if config['VECTOR_BACKEND']=='qdrant':
+        from qdrant_client import QdrantClient
+        from fontes.qdrant import IndiceQdrant
+        qdrant=QdrantClient(url=config['QDRANT_URL'],api_key=config['QDRANT_API_KEY'],timeout=10)
+        qdrant.get_collections()
+        def indice(identity): return IndiceQdrant(qdrant)
+    else:
+        from fontes.pgvector import IndicePgvector
+        IndicePgvector(config['DATABASE_URL'],escopo='__verificacao__',certificado=ca).verificar()
+        def indice(identity):
+            return IndicePgvector(config['DATABASE_URL'],escopo=identity['workspace'],certificado=ca)
     langfuse=Langfuse(public_key=config['LANGFUSE_PUBLIC_KEY'],secret_key=config['LANGFUSE_SECRET_KEY'],
                       base_url=config['LANGFUSE_BASE_URL'],timeout=5,environment='cloud-validation')
     if not langfuse.auth_check(): raise ValueError('servico_nuvem_indisponivel: Langfuse')
-    store=historico_postgres(config['DATABASE_URL'],certificado=config.get('DATABASE_SSLROOTCERT',ROOT/'deploy/supabase-ca.crt'))
+    store=historico_postgres(config['DATABASE_URL'],certificado=ca)
     observer=ObservadorLangfuse(langfuse)
     def factory(identity):
         search=BuscaSemantica(ROOT/'output/pdf/regras_credito_v1.pdf',backend=embedding,
-                             indice=IndiceQdrant(qdrant),escopo=identity['workspace'],reranker=reranker)
+                             indice=indice(identity),escopo=identity['workspace'],reranker=reranker)
         return Conversa(backend=Gemini(chave=config['GEMINI_API_KEY'],gratuito=True),
                         recuperador=search,metodo_busca='hibrida',observador=observer)
     return ServicoConversa(store,factory,config['SESSION_SECRET'].encode())

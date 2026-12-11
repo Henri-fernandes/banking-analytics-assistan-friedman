@@ -11,6 +11,15 @@ import urllib.request
 ROOT=Path(__file__).resolve().parents[1]
 CONFIG=ROOT/'.env'
 MODELO='gemini-3.5-flash-lite'
+SCHEMA_GRAFICO={'type':'OBJECT','properties':{
+    'evidencia_id':{'type':'STRING'},
+    'evidencia_ids':{'type':'ARRAY','items':{'type':'STRING'}},
+    'tipo':{'type':'STRING','enum':['linhas','colunas']}}}
+SCHEMA_RESPOSTA={'type':'OBJECT','properties':{
+    'tipo':{'type':'STRING','enum':['resposta','esclarecimento','sem_evidencia','recusa']},
+    'mensagem':{'type':'STRING'},'citacoes':{'type':'ARRAY','items':{'type':'STRING'}},
+    'grafico':SCHEMA_GRAFICO,'graficos':{'type':'ARRAY','items':SCHEMA_GRAFICO}},
+    'required':['tipo','mensagem','citacoes']}
 
 def validar_chave(chave,minimo=1):
     # A chave é opaca: aceitar formatos novos sem assumir prefixo ou alfabeto antigo.
@@ -51,10 +60,12 @@ class Gemini:
         if not gratuito: raise ValueError('plano_nao_confirmado: use chave de projeto Free sem faturamento; consulte o README')
         self.chave=chave;self.uso={};self.modelo_efetivo=MODELO
 
-    def gerar(self,contents,declaracoes,instrucao,timeout=20):
+    def gerar(self,contents,declaracoes,instrucao,timeout=20,finalizar=False):
         payload={'systemInstruction':{'parts':[{'text':instrucao}]},'contents':contents,
                  'tools':[{'functionDeclarations':declaracoes}],
-                 'generationConfig':dict(self.parametros)}
+                 'generationConfig':{**self.parametros,'responseMimeType':'application/json','responseSchema':SCHEMA_RESPOSTA}}
+        if finalizar:
+            payload['toolConfig']={'functionCallingConfig':{'mode':'NONE'}}
         data=json.dumps(payload,ensure_ascii=False,allow_nan=False).encode('utf-8')
         request=urllib.request.Request(f'https://generativelanguage.googleapis.com/v1beta/models/{MODELO}:generateContent',
                 data=data,headers={'Content-Type':'application/json','x-goog-api-key':self.chave},method='POST')
@@ -75,6 +86,8 @@ class Gemini:
             content=candidate['content']
             if content.get('role')!='model' or not isinstance(content.get('parts'),list) or not content['parts']:
                 raise ValueError('Conteúdo ausente')
+            if finalizar and any(isinstance(part,dict) and 'functionCall' in part for part in content['parts']):
+                raise ValueError('Finalização não pode iniciar outra ferramenta')
             self.uso=result.get('usageMetadata',{})
             self.modelo_efetivo=result.get('modelVersion',MODELO)
             return content

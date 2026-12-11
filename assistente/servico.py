@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from email.message import Message
 from contextlib import contextmanager
 
-from assistente.web import Handler
+from assistente.web import Handler,ERROS
 
 ROTAS={'/api/conversa','/api/conversas','/api/nova','/api/abrir','/api/mensagem','/api/preferencias'}
 
@@ -61,6 +61,11 @@ class ServicoConversa:
         import base64
         sid=base64.urlsafe_b64encode(hmac.new(self.chave,raw,hashlib.sha256).digest()).decode().rstrip('=')
         with self._exclusivo(sid):
+            if body is None and path=='/api/conversa':
+                try: state,conversas=self.store.restaurar(sid)
+                except ValueError: return 503,{'erro':ERROS['historico_indisponivel']}
+                return 200,{'csrf':state['csrf'],'mensagens':state['mensagens'],
+                            'conversa_id':state['conversa_id'],'conversas':conversas}
             saved=self.store.carregar(sid)
             state=saved or {'csrf':secrets.token_urlsafe(32),'conversa_id':secrets.token_urlsafe(16),
                              'mensagens':[],'estado_agente':None}

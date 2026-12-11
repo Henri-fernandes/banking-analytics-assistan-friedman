@@ -235,7 +235,7 @@ class Conversa:
             selected=contexto_recente(previous)
             contents=selected+[{'role':'user','parts':[{'text':pergunta}]}]
             evidence=copy.deepcopy(self.evidencias);current=[]
-            for _ in range(4):
+            for tentativa in range(4):
                 restante=self.prazo_segundos-(time.perf_counter()-start)
                 if restante<=0: return result('limite_tempo')
                 # Estimativa explícita, não contagem exata do tokenizer do provedor.
@@ -248,6 +248,10 @@ class Conversa:
                 execution['chamadas_modelo']+=1
                 model_start=time.perf_counter()
                 kwargs={'timeout':min(20,restante)} if isinstance(self.backend,Gemini) else {}
+                if isinstance(self.backend,Gemini) and tentativa==3 and any(evidence[i]['resultado']['status']=='ok' for i in current):
+                    # Preserve o orçamento: a última chamada deve sintetizar as
+                    # evidências já recebidas, em vez de abrir outra consulta.
+                    kwargs['finalizar']=True
                 try:
                     message=self.backend.gerar(copy.deepcopy(contents),copy.deepcopy(DECLARACOES),instruction,**kwargs)
                 finally:

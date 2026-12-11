@@ -50,12 +50,12 @@ const assets={"neutral": 0, "wink": 1, "look": [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 
  stage.addEventListener('pointerenter',()=>{if(!paused&&state==='neutral'&&sceneClock-lastHover>6){lastHover=sceneClock;hover=true;}});
 
 
-function active(){return ready&&!paused&&!document.hidden&&!app.classList.contains('em-conversa');}
+function active(){return ready&&!paused&&!document.hidden;}
 let lastPaint=0;
 function tick(now){
  animation=null;if(!active())return;
  if(lastTime!==null)sceneClock+=Math.min(.1,(now-lastTime)/1000);lastTime=now;
- if(now-lastPaint>40){paintScene();frame();lastPaint=now;}
+ if(now-lastPaint>40){paintScene();if(!app.classList.contains('em-conversa'))frame();lastPaint=now;}
  animation=requestAnimationFrame(tick);
 }
 function sync(){

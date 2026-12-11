@@ -68,6 +68,7 @@ class BuscaSemantica:
             metodo+='+rerank'
         result=result[:limite]
         return {'status':'ok' if result else 'sem_resultado','metodo':metodo,'trechos':result,
+                'provedor_indice':getattr(self.indice,'provedor','memoria' if self.indice is None else 'externo'),
                 'reranker_sha256':getattr(self.reranker,'identidade',None),
                 'fonte_sha256':self.documento.assinatura,'indice_sha256':self.chave,
                 'aviso':'Ranking de recuperação; pontuações não medem confiança na resposta.'}

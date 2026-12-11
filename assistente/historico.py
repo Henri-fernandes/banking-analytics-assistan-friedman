@@ -3,6 +3,7 @@ import hashlib
 from contextlib import closing
 import json
 import re
+import secrets
 from pathlib import Path
 from assistente.memoria import PREFERENCIAS
 import sqlite3
@@ -44,37 +45,75 @@ class HistoricoLocal:
     def _conexao(self,sid=None):
         return self._conectar()
 
+    def _bloquear_sessao(self,conn,key):
+        # SQLite serializa as escritas iniciadas pela limpeza abaixo.
+        pass
+
+    def _limpar_registros(self,conn,tabelas):
+        for table in tabelas:
+            conn.execute(f'DELETE FROM {table} WHERE atualizado < ?',(time.time()-RETENCAO,))
+
+    def _carregar_registro(self,conn,key):
+        row=conn.execute('SELECT conteudo FROM sessoes WHERE chave=?',(key,)).fetchone()
+        if row is None: return None
+        if len(row[0])>2_000_000: raise ValueError()
+        return validar(json.loads(row[0]))
+
+    def _salvar_registro(self,conn,key,data,requisicao=None,renovar=False):
+        raw=json.dumps(data,ensure_ascii=False,allow_nan=False)
+        if len(raw)>2_000_000: raise ValueError()
+        campos_sessao='atualizado=excluded.atualizado'+('' if renovar else ',conteudo=excluded.conteudo')
+        conn.execute('INSERT INTO sessoes VALUES (?,?,?) ON CONFLICT(chave) DO UPDATE SET '+campos_sessao,
+                     (key,time.time(),raw))
+        if data.get('conversa_id') and data['mensagens']:
+            campos_conversa='atualizado=excluded.atualizado'+('' if renovar else ',titulo=excluded.titulo,conteudo=excluded.conteudo')
+            conn.execute('INSERT INTO conversas VALUES (?,?,?,?,?) ON CONFLICT(chave,id) DO UPDATE SET '+campos_conversa,
+                         (key,data['conversa_id'],time.time(),titulo_conversa(data),raw))
+        if requisicao is not None:
+            conn.execute('INSERT INTO requisicoes VALUES (?,?,?,?,?,?)',
+                (key,data['conversa_id'],requisicao['id'],requisicao['assinatura'],time.time(),
+                 json.dumps(requisicao['resposta'],ensure_ascii=False,allow_nan=False)))
+
+    def _listar_registros(self,conn,key):
+        rows=conn.execute('SELECT id,titulo,atualizado FROM conversas WHERE chave=? AND atualizado>=? ORDER BY atualizado DESC,id',
+                          (key,time.time()-RETENCAO)).fetchall()
+        return [{'conversa_id':i,'titulo':t,'atualizado':u} for i,t,u in rows]
+
+    def restaurar(self,sid):
+        """Recupera, renova e lista a sessão numa conexão e transação próprias."""
+        key=hashlib.sha256(sid.encode()).hexdigest()
+        try:
+            with closing(self._conexao(sid)) as conn,conn:
+                self._bloquear_sessao(conn,key)
+                self._limpar_registros(conn,('sessoes','conversas','requisicoes'))
+                data=self._carregar_registro(conn,key)
+                renovar=data is not None and bool(data.get('csrf') and data.get('conversa_id'))
+                if data is None: data={'mensagens':[],'estado_agente':None}
+                data={**data,'csrf':data.get('csrf') or secrets.token_urlsafe(32),
+                      'conversa_id':data.get('conversa_id') or secrets.token_urlsafe(16)}
+                # Sessão completa: renovar somente timestamps, preservando uma
+                # mensagem ou troca de conversa gravada após nossa leitura.
+                self._salvar_registro(conn,key,data,renovar=renovar)
+                rows=self._listar_registros(conn,key)
+            return data,rows
+        except (sqlite3.Error,OSError,ValueError,TypeError):
+            raise ValueError('historico_indisponivel: não foi possível restaurar a sessão') from None
+
     def carregar(self,sid):
         key=hashlib.sha256(sid.encode()).hexdigest()
         try:
             with closing(self._conexao(sid)) as conn,conn:
-                conn.execute('DELETE FROM sessoes WHERE atualizado < ?',(time.time()-RETENCAO,))
-                conn.execute('DELETE FROM conversas WHERE atualizado < ?',(time.time()-RETENCAO,))
-                row=conn.execute('SELECT conteudo FROM sessoes WHERE chave=?',(key,)).fetchone()
-            if row is None: return None
-            if len(row[0])>2_000_000: raise ValueError()
-            return validar(json.loads(row[0]))
+                self._limpar_registros(conn,('sessoes','conversas'))
+                return self._carregar_registro(conn,key)
         except (sqlite3.Error,OSError,ValueError,TypeError):
             raise ValueError('historico_indisponivel: não foi possível ler o histórico local') from None
 
     def salvar(self,sid,data,requisicao=None):
         try:
-            raw=json.dumps(data,ensure_ascii=False,allow_nan=False)
-            if len(raw)>2_000_000: raise ValueError()
             key=hashlib.sha256(sid.encode()).hexdigest()
             with closing(self._conexao(sid)) as conn,conn:
-                conn.execute('DELETE FROM sessoes WHERE atualizado < ?',(time.time()-RETENCAO,))
-                conn.execute('DELETE FROM conversas WHERE atualizado < ?',(time.time()-RETENCAO,))
-                conn.execute('DELETE FROM requisicoes WHERE atualizado < ?',(time.time()-RETENCAO,))
-                conn.execute('INSERT INTO sessoes VALUES (?,?,?) ON CONFLICT(chave) DO UPDATE SET atualizado=excluded.atualizado,conteudo=excluded.conteudo',
-                             (key,time.time(),raw))
-                if data.get('conversa_id') and data['mensagens']:
-                    conn.execute('INSERT INTO conversas VALUES (?,?,?,?,?) ON CONFLICT(chave,id) DO UPDATE SET atualizado=excluded.atualizado,titulo=excluded.titulo,conteudo=excluded.conteudo',
-                                 (key,data['conversa_id'],time.time(),titulo_conversa(data),raw))
-                if requisicao is not None:
-                    conn.execute('INSERT INTO requisicoes VALUES (?,?,?,?,?,?)',
-                        (key,data['conversa_id'],requisicao['id'],requisicao['assinatura'],time.time(),
-                         json.dumps(requisicao['resposta'],ensure_ascii=False,allow_nan=False)))
+                self._limpar_registros(conn,('sessoes','conversas','requisicoes'))
+                self._salvar_registro(conn,key,data,requisicao)
         except (sqlite3.Error,OSError,ValueError,TypeError):
             raise ValueError('historico_indisponivel: não foi possível salvar o histórico local') from None
 
@@ -98,9 +137,7 @@ class HistoricoLocal:
         key=hashlib.sha256(sid.encode()).hexdigest()
         try:
             with closing(self._conexao(sid)) as conn:
-                rows=conn.execute('SELECT id,titulo,atualizado FROM conversas WHERE chave=? AND atualizado>=? ORDER BY atualizado DESC,id',
-                                  (key,time.time()-RETENCAO)).fetchall()
-            return [{'conversa_id':i,'titulo':t,'atualizado':u} for i,t,u in rows]
+                return self._listar_registros(conn,key)
         except sqlite3.Error:
             raise ValueError('historico_indisponivel: não foi possível listar as conversas') from None
 

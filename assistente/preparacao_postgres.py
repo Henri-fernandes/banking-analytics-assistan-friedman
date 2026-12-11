@@ -15,9 +15,10 @@ MIGRACOES=(('001',MIGRACAO),('002',ROOT/'deploy/postgres-002-contexto.sql'))
 VERSAO=MIGRACOES[-1][0]
 
 
-def credencial_runtime(admin,caminho=RUNTIME,criar=False):
+def credencial_runtime(admin,caminho=RUNTIME,criar=False,papel='friedman_app'):
     admin=validar(admin);path=Path(caminho)
-    expected='friedman_app.'+admin['user'].split('.',1)[1]
+    if papel not in ('friedman_app','friedman_indexador'): raise ValueError('postgres_runtime_invalido: papel não permitido')
+    expected=papel+'.'+admin['user'].split('.',1)[1]
     if not path.exists():
         if not criar: raise ValueError('postgres_runtime_ausente: restaure a credencial privada existente')
         config={**admin,'user':expected,'password':secrets.token_urlsafe(32)}
@@ -35,16 +36,17 @@ def credencial_runtime(admin,caminho=RUNTIME,criar=False):
     return config
 
 
-def url_runtime(config):
+def url_runtime(config,papel='friedman_app'):
     config=validar(config)
-    if not config['user'].startswith('friedman_app.'):
+    if papel not in ('friedman_app','friedman_indexador') or not config['user'].startswith(papel+'.'):
         raise ValueError('postgres_runtime_invalido: papel limitado obrigatório')
     return ('postgresql://'+quote(config['user'],safe='')+':'+quote(config['password'],safe='')+
             '@'+config['host']+':'+str(config['port'])+'/'+quote(config['dbname'],safe=''))
 
 
-def verificador_senha(conn,password):
-    return conn.pgconn.encrypt_password(password.encode(),b'friedman_app',b'scram-sha-256').decode()
+def verificador_senha(conn,password,papel='friedman_app'):
+    if papel not in ('friedman_app','friedman_indexador'): raise ValueError('postgres_runtime_invalido: papel não permitido')
+    return conn.pgconn.encrypt_password(password.encode(),papel.encode(),b'scram-sha-256').decode()
 
 
 def verificar_estrutura(conn):

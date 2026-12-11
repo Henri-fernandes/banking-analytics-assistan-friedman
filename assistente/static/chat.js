@@ -22,7 +22,7 @@ const historyList=document.getElementById('recentes');
 const historySearch=document.getElementById('busca');
 const reduced=window.matchMedia('(prefers-reduced-motion: reduce)');
 
-function habilitar(){send.disabled=busy||!csrf||!input.value.trim();fresh.disabled=busy||!csrf;input.disabled=busy;
+function habilitar(){send.disabled=busy||!csrf||!input.value.trim();fresh.disabled=busy||!csrf;input.disabled=busy||!csrf;
   if(historyList)for(const button of historyList.children)button.disabled=busy||!csrf;}
 function ajustar(){input.style.height='auto';input.style.height=Math.min(input.scrollHeight,168)+'px';habilitar();}
 function falha(text){error.textContent=text;error.hidden=!text;}
@@ -103,8 +103,12 @@ async function chamar(path,body){
   return data;
 }
 async function iniciar(){
-  try{const state=await chamar('/api/conversa');csrf=state.csrf;estadoVisual(state);habilitar();if(state.mensagens.length)rolar();}
-  catch{falha('Não foi possível conectar. Atualize a página ou confira se o servidor local está ativo.');}
+  busy=true;habilitar();
+  try{const state=await chamar('/api/conversa');csrf=state.csrf;estadoVisual(state);app.classList.remove('carregando');if(state.mensagens.length)rolar();}
+  catch{csrf='';app.classList.add('falha-carga');document.getElementById('status-carregamento').textContent='Não foi possível carregar sua sessão.';
+    document.getElementById('sem-perguntas').textContent='Histórico indisponível.';
+    falha('Não foi possível conectar. Atualize a página ou confira se o servidor local está ativo.');}
+  finally{busy=false;app.setAttribute('aria-busy','false');habilitar();}
 }
 document.getElementById('formulario').addEventListener('submit',async event=>{
   event.preventDefault();const question=input.value.trim();if(busy||!csrf||!question)return;

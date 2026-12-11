@@ -2,7 +2,7 @@
 
 Assistente conversacional para análise de crédito de clientes PF e PJ. Consulta dados de carteira em uma planilha, recupera regras de um PDF e apresenta respostas, tabelas e gráficos na conversa.
 
-A versão atual funciona localmente com Python e uma interface em HTML, CSS e JavaScript. A geração de respostas utiliza a API do Gemini. Autenticação e publicação da aplicação na nuvem são etapas pendentes.
+A aplicação usa Python, Streamlit e uma interface em HTML, CSS e JavaScript. A geração de respostas utiliza a API do Gemini. O fluxo autenticado já foi executado localmente com login Google, histórico PostgreSQL, índice pgvector no Supabase e traces no Langfuse. A publicação da aplicação inteira na nuvem ainda precisa de validação.
 
 A interface Friedman reúne a conversa, os gráficos e o acesso aos materiais em um ambiente com menu lateral e mascote animado. O histórico lateral permite buscar e reabrir conversas separadas; o movimento pode ser pausado. Os recursos visuais são servidos pela própria aplicação, sem fontes ou bibliotecas externas.
 
@@ -10,11 +10,11 @@ A interface Friedman reúne a conversa, os gráficos e o acesso aos materiais em
 
 - Consultas de saldo, inadimplência, contratos, concessões, propostas, renegociações e safras por ferramentas de leitura.
 - Recuperação textual de regras com documento, seção, páginas e versão; as referências ficam recolhidas em **Fontes consultadas**.
-- Busca híbrida opcional: BM25/FTS5, embeddings locais, fusão RRF, índice Qdrant local e reranker em CPU.
+- Busca híbrida: BM25/FTS5, embeddings, fusão RRF, índice pgvector remoto e reranker em CPU no fluxo autenticado. O adaptador Qdrant também permite comparação local.
 - Continuação de perguntas por indicador, período, público e filial.
 - Gráficos de linhas e colunas agrupadas, com PF/PJ no mesmo painel ou em painéis separados. Painéis da mesma resposta compartilham a escala, ajustada a partir de zero, com rótulos e valores por mês. Linhas são o padrão para evolução temporal; colunas, para comparação em uma referência.
-- Histórico local de mensagens, gráficos e contexto, preservado ao atualizar a página ou reiniciar o servidor. Retenção de sete dias de inatividade.
-- Proteção contra reenvio duplicado de perguntas, validação da versão das fontes e rastros locais de execução sem texto de conversa ou credenciais.
+- Histórico de mensagens, gráficos e contexto em PostgreSQL no fluxo autenticado e SQLite na prévia HTTP local. Retenção de sete dias de inatividade.
+- Proteção contra reenvio duplicado de perguntas, validação da versão das fontes e rastros sanitizados locais ou no Langfuse.
 
 O agente consulta somente as fontes disponibilizadas à aplicação. Não possui busca na internet nem ferramenta para executar SQL livre. As consultas são fixas e parametrizadas; a conexão analítica é somente leitura.
 
@@ -93,6 +93,8 @@ Para experimentar a recuperação híbrida no mesmo chat:
 
 A preparação baixa pesos públicos de revisões fixas e registra seus hashes em `.tools/modelos/`. A consulta utiliza esses pesos locais; não baixa modelos silenciosamente nem pesquisa na web. O cross-encoder opcional ocupa cerca de 570 MB só em pesos e exige memória adicional durante a execução. Para usar a busca híbrida sem reranker, omita sua preparação e `--rerank`.
 
+As versões de FastEmbed, ONNX Runtime e tokenizers fazem parte da identidade do índice. `requirements-embeddings.txt` fixa essas versões e as dependências numéricas usadas na preparação atual. Mudanças nesse conjunto exigem revalidar o runtime e a versão publicada do índice.
+
 O Qdrant deste comando funciona em memória, com índice reconstruído das fontes locais. IDs estáveis evitam duplicação no reprocessamento; filtros restringem a consulta ao escopo e à versão configurados. Isso não implementa autenticação ou RLS corporativo. Qdrant Cloud ainda não foi conectado.
 
 Em uma comparação local com oito perguntas adicionais, o reranker colocou a seção esperada em primeiro lugar em sete casos, com mediana de aproximadamente 2,6 segundos por busca. Os três métodos recuperaram a seção esperada entre os três primeiros resultados nos oito casos. É uma amostra pequena; o método textual permanece como padrão. A recuperação densa ainda não possui limiar de abstenção calibrado.
@@ -101,13 +103,21 @@ Em uma comparação local com oito perguntas adicionais, o reranker colocou a se
 
 O histórico persistido guarda a conversa completa dentro de seu limite. Para montar o contexto do modelo, o agente seleciona os últimos três turnos e um recorte estruturado das consultas citadas. As versões dos arquivos são conferidas antes e durante a pergunta; uma troca de fonte invalida a continuação em vez de misturar versões.
 
-Preferências confirmadas de formato e unidade monetária possuem API local própria (`/api/preferencias`), com validação, exclusão e validade máxima de 90 dias. Elas são vinculadas ao perfil do navegador e não viram fatos financeiros. Ainda não há controles visuais para essas preferências, identidade entre dispositivos ou aprendizagem automática de memória semântica. Os procedimentos ficam no código, identificados por versão.
+Preferências confirmadas de formato e unidade monetária possuem API própria (`/api/preferencias`), com validação, exclusão e validade máxima de 90 dias. São vinculadas ao perfil local na prévia HTTP e à identidade autorizada no fluxo Streamlit; não viram fatos financeiros. Ainda não há controles visuais para essas preferências ou aprendizagem automática de memória semântica. Os procedimentos ficam no código, identificados por versão. O uso entre dispositivos exige validação adicional.
 
 O transporte Gemini usa temperatura zero e saída limitada a 2.048 tokens por chamada. A aplicação limita a entrada estimada a 12.000 tokens por chamada, o turno a quatro chamadas de modelo e seis ferramentas, com prazo de 60 segundos. A estimativa de contexto não substitui a contagem do provedor e não garante custo de uma conta com faturamento habilitado.
 
+Quando o turno já possui evidências consultadas com sucesso, a quarta chamada é reservada à síntese: novas chamadas de ferramentas são desabilitadas no Gemini. Citações e valores continuam sujeitos às mesmas validações. Isso evita encerrar um ciclo de consultas sem dar oportunidade de responder; não garante sucesso quando o modelo estiver indisponível ou faltar evidência.
+
+O fundo animado continua ativo durante o chat e a espera por respostas. A animação do mascote fica restrita à tela inicial; pausa manual, movimento reduzido e aba oculta continuam respeitados.
+
+Ao abrir ou recarregar a página, a interface aguarda o histórico mostrando “Carregando sua sessão…”. A tela inicial só aparece depois de confirmar uma sessão sem mensagens. Se a recuperação falhar, o erro fica visível e o envio permanece bloqueado; a falha não é apresentada como uma conversa nova. Mensagens não são copiadas para um cache no navegador por esse ajuste.
+
+No serviço usado pelo Streamlit, a recuperação da sessão, sua renovação e a listagem de conversas usam uma única transação de banco. A renovação de uma sessão completa atualiza somente a validade e preserva conteúdo mais recente gravado durante uma recarga concorrente. Duas inicializações simultâneas da mesma identidade são coordenadas por lock transacional no PostgreSQL. Isso mantém os mesmos identificadores de sessão e as políticas de acesso; não representa serialização de todas as operações entre réplicas.
+
 O cliente envia um identificador por pergunta. Resposta e histórico são gravados na mesma transação; repetir esse identificador recupera a resposta, e reutilizá-lo com outro conteúdo gera conflito. Essa garantia cobre o servidor local sequencial e respostas já persistidas. Uma interrupção antes do commit pode exigir nova chamada ao provedor; o identificador de reenvio pendente não é preservado ao fechar a página.
 
-Os rastros em `.tools/traces/execucoes.jsonl` registram versões, etapas, duração e uso informado pelo modelo. Não incluem perguntas, respostas, SQL ou chaves. O arquivo gira em aproximadamente 5 MB, mantendo uma reserva. Não há envio ao Langfuse nesta versão.
+No modo local, os rastros em `.tools/traces/execucoes.jsonl` registram versões, etapas, duração e uso informado pelo modelo. Não incluem perguntas, respostas, SQL ou chaves. O arquivo gira em aproximadamente 5 MB, mantendo uma reserva. O fluxo configurado para nuvem envia metadados sanitizados ao Langfuse; os spans são uma projeção posterior à execução, sem comprovar instrumentação em tempo real de todas as etapas.
 
 ## Ferramentas e tarefas locais
 
@@ -163,14 +173,52 @@ As políticas de RLS restringem as linhas pela identidade derivada no backend au
 
 O certificado público `deploy/supabase-ca.crt` foi baixado pelo autor no painel Supabase. A integração de nuvem fornece esse arquivo explicitamente; chamadas diretas ao adaptador também devem informar a CA do serviço. A credencial administrativa não deve ser copiada para a implantação.
 
+Para preparar e publicar o índice documental no mesmo Supabase, depois do histórico e dos modelos locais:
+
+```powershell
+.\.venv\Scripts\python.exe -m assistente preparar-pgvector
+.\.venv\Scripts\python.exe -m assistente publicar-pgvector --workspace demonstracao
+```
+
+Configure `VECTOR_BACKEND = "pgvector"` no servidor. O `DATABASE_URL` continua usando `friedman_app`, com apenas leitura no schema vetorial `friedman_busca`. O usuário `friedman_indexador` publica versões por uma rotina administrativa e tem credencial separada em `.tools/segredos/postgres-indexador.json`; essa credencial não deve ir para a interface. O workspace publicado precisa corresponder ao autorizado para o usuário. A preparação verifica migração, políticas, restrições e permissões; o login do indexador é comprovado pela publicação, não pela reaplicação estrutural isolada.
+
+O índice atual contém nove trechos do PDF fictício, com embeddings de 384 dimensões e versão derivada da fonte e do modelo. A busca vetorial exata por cosseno é combinada com BM25/FTS5, RRF e o reranker existentes. Consulta e conferência do manifesto usam o mesmo snapshot; publicação e exclusão de uma versão usam o mesmo lock. Versões incompletas e falhas do serviço interrompem a consulta. O adaptador Qdrant permanece disponível com `VECTOR_BACKEND = "qdrant"` e suas credenciais específicas.
+
+O Gemini recebe um schema de saída JSON com mensagem, tipo, citações e campos opcionais de gráficos. As ferramentas continuam limitadas às consultas internas; a validação de fontes e valores permanece no backend. O schema controla a estrutura, sem substituir a conferência do conteúdo.
+
 Para a implantação no Streamlit Community Cloud, use o entrypoint `deploy/streamlit_app.py`. Seu `deploy/requirements.txt` inclui a cadeia de requisitos de nuvem para a instalação automática. O núcleo da interface continua em `app.py`, com componente bidirecional, autenticação, autorização e serviços remotos obrigatórios. O modelo de segredos está em `deploy/secrets.example.toml`; valores reais ficam exclusivamente no gerenciador de segredos. A configuração de empacotamento ainda depende de verificação hospedada.
 
-A ponte foi exercitada em navegador real local com nova conversa, envio, gráfico e recuperação após F5. Essa prova utilizou um modelo controlado; **não é evidência de implantação em nuvem**. As conexões isoladas com Langfuse e PostgreSQL foram confirmadas. Qdrant Cloud, configuração OIDC, recursos no host e validação com o computador desligado permanecem pendentes.
+O login usa OpenID Connect nativo do Streamlit com Google. Crie um cliente OAuth do tipo **Aplicativo da Web**, separado da chave Gemini. Para o primeiro teste, registre a URI `http://localhost:8501/oauth2callback`, configure seu próprio e-mail como usuário de teste quando aplicável e baixe o JSON oferecido na criação. Guarde esse arquivo privado: o Google pode não disponibilizar novamente o segredo. Não envie o JSON ao GitHub ou à conversa. [Google OAuth Web](https://developers.google.com/identity/protocols/oauth2/web-server#creatingcred), [autenticação Streamlit](https://docs.streamlit.io/develop/concepts/connections/authentication).
 
-- A prévia atende uma consulta por vez, em loopback, sem autenticação ou controle de acesso por usuário. Não é uma implantação para uso corporativo.
+Com Gemini gratuito, Langfuse e PostgreSQL runtime já configurados, importe o arquivo pelo terminal e gere a configuração local:
+
+```powershell
+.\.venv\Scripts\python.exe -m assistente configurar-login
+.\.venv\Scripts\python.exe -m assistente gerar-segredos
+.\.venv\Scripts\python.exe -m streamlit run deploy/streamlit_app.py --server.address localhost --server.port 8501 --secrets.files .tools/segredos/streamlit-local.toml
+```
+
+O importador solicita o caminho do JSON, o e-mail autorizado e o workspace (`demonstracao` para o índice atual). Não exibe Client Secret. A configuração é guardada em `.tools/segredos/login-google.json`; a exportação fica em `.tools/segredos/streamlit-local.toml`. Ambos são ignorados pelo Git. A exportação usa somente `friedman_app`, nunca as credenciais administrativas ou do indexador, e não chama serviços externos. `configurar-login --atualizar` permite corrigir a configuração preservando os segredos de cookie e de identidade do histórico. Não apague essas chaves para reexportar.
+
+Depois de confirmar a URL pública, registre também `https://SEU-APP.streamlit.app/oauth2callback` no mesmo cliente Google. Em seguida, atualize somente a lista local e gere o arquivo de nuvem, preservando a credencial já importada:
+
+```powershell
+.\.venv\Scripts\python.exe -m assistente adicionar-callback --redirect-uri https://SEU-APP.streamlit.app/oauth2callback
+.\.venv\Scripts\python.exe -m assistente gerar-segredos --redirect-uri https://SEU-APP.streamlit.app/oauth2callback
+```
+
+`adicionar-callback` registra sua confirmação apenas na configuração privada local; não altera ou verifica o cadastro no Google. A exportação exige que o callback esteja nessa lista. Copie o conteúdo do arquivo privado `streamlit-cloud.toml` exclusivamente para os segredos do Streamlit. Autorizar outras pessoas exige uma alteração explícita na lista de usuários e seus workspaces. [Segredos no Community Cloud](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/secrets-management).
+
+Os testes do importador, da exportação e do bloqueio antes da autorização usam credenciais fictícias. O login Google real também foi concluído pelo autor, com a sessão recuperada após F5. Uma cópia pública isolada, com imports da aplicação, modelos, serviços remotos e busca híbrida/rerank, atingiu aproximadamente 1,8 GiB de memória residente no Windows. Essa medição não comprova capacidade ou consumo no host Linux gratuito; embeddings e reranker precisam passar pela verificação hospedada antes de confirmar a publicação.
+
+A ponte foi exercitada em navegador real local com nova conversa, envio, gráfico e recuperação após F5 usando modelo controlado. O autor também concluiu login e pergunta real pelo fluxo Streamlit. Essas provas locais não demonstram implantação hospedada. Qdrant Cloud, recursos no host e validação com o computador desligado permanecem pendentes.
+
+O índice pgvector foi publicado e consultado no Supabase, com testes de isolamento, atomicidade e concorrência. Na comparação de desenvolvimento, pgvector remoto e Qdrant em memória recuperaram as mesmas seções nas 14 perguntas, encontrando 18 das 19 seções esperadas; uma lacuna conhecida permanece. Embeddings e reranking executaram em CPU local. A pergunta real sobre Over90 PJ de junho retornou 9,05% com a regra do PDF e trace no Langfuse; uma continuação PF que repetia consultas motivou a reserva da última chamada para síntese. O teste real isolado posterior respondeu 65,78% para PF. Esses resultados não comprovam a aplicação inteira hospedada nem eliminam a dependência da disponibilidade do modelo.
+
+- A prévia HTTP pelo comando `servir` atende uma consulta por vez, em loopback, sem autenticação. O fluxo Streamlit exige identidade Google autorizada. Nenhum dos testes locais comprova prontidão para uso corporativo.
 - O limite atual é de dez turnos concluídos por conversa. Ao atingir esse limite, inicie uma nova conversa.
 - Perguntas, histórico limitado, trechos e resultados consultados são enviados ao Gemini para gerar respostas. Utilize apenas os materiais fictícios desta demonstração.
 - A interpretação do recorte, a escolha das ferramentas e o texto dependem do modelo. Referências válidas e formato correto não garantem fidelidade de toda resposta; os resultados devem ser conferidos nas fontes.
 - Os guardrails conferem argumentos, versões, citações e alguns vínculos entre valores financeiros, campos e públicos. Não são uma prova de suporte semântico de toda frase nem uma defesa completa contra prompt injection.
 - Sem chave, cota ou disponibilidade do provedor, o chat informa a limitação. As consultas diretas à camada `fontes/` continuam disponíveis.
-- Publicação no Streamlit, identidade dos usuários, Qdrant Cloud e instrumentação completa com Langfuse permanecem pendentes de validação dentro do orçamento gratuito. A conexão Langfuse e a persistência isolada do histórico no PostgreSQL foram verificadas separadamente; isso não comprova a aplicação inteira hospedada.
+- Publicação no Streamlit, uso entre dispositivos, Qdrant Cloud, worker remoto e instrumentação completa com Langfuse permanecem pendentes de validação dentro do orçamento gratuito. A composição de recursos precisa ser exercitada no host; conexões remotas e login local não comprovam operação com o computador desligado.

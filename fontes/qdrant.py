@@ -3,6 +3,7 @@ import uuid
 
 
 class IndiceQdrant:
+    provedor='qdrant'
     def __init__(self,client,colecao='friedman_regras'):
         self.client=client;self.colecao=colecao
 
