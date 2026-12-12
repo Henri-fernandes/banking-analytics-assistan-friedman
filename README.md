@@ -13,7 +13,7 @@ A interface Friedman reúne a conversa, os gráficos e o acesso aos materiais em
 - Busca híbrida: BM25/FTS5, embeddings, fusão RRF, índice pgvector remoto e reranker em CPU no fluxo autenticado. O adaptador Qdrant também permite comparação local.
 - Continuação de perguntas por indicador, período, público e filial.
 - Gráficos de linhas e colunas agrupadas, com PF/PJ no mesmo painel ou em painéis separados. Painéis da mesma resposta compartilham a escala, ajustada a partir de zero, com rótulos e valores por mês. Linhas são o padrão para evolução temporal; colunas, para comparação em uma referência.
-- Histórico de mensagens, gráficos e contexto em PostgreSQL no fluxo autenticado e SQLite na prévia HTTP local. Retenção de sete dias de inatividade.
+- Histórico de mensagens, gráficos e contexto em PostgreSQL no fluxo autenticado e SQLite na prévia HTTP local. Retenção de sete dias após a última mensagem; abrir uma conversa não prolonga o prazo.
 - Proteção contra reenvio duplicado de perguntas, validação da versão das fontes e rastros sanitizados locais ou no Langfuse.
 
 O agente consulta somente as fontes disponibilizadas à aplicação. Não possui busca na internet nem ferramenta para executar SQL livre. As consultas são fixas e parametrizadas; a conexão analítica é somente leitura.
@@ -44,7 +44,7 @@ A configuração solicita a chave com entrada oculta e a grava no `.env`, ignora
 
 Abra [http://localhost:8501](http://localhost:8501) e mantenha o processo em execução. Para iniciar novamente, basta executar o último comando. Uma porta alternativa pode ser indicada com `--porta 8502`.
 
-Use sempre o mesmo navegador e endereço para recuperar suas conversas: `localhost` e `127.0.0.1` possuem cookies separados. **Nova conversa** inicia uma análise separada e preserva a anterior no histórico lateral. Reabrir uma conversa restaura mensagens, gráficos e contexto. Cada conversa tem retenção de sete dias de inatividade. O histórico fica em `.tools/chat/conversas.sqlite`, também ignorado pelo Git.
+Use sempre o mesmo navegador e endereço para recuperar suas conversas: `localhost` e `127.0.0.1` possuem cookies separados. **Nova conversa** inicia uma análise separada e preserva a anterior no histórico lateral. Reabrir uma conversa restaura mensagens, gráficos e contexto. Cada conversa é mantida por sete dias após a última mensagem respondida; consultar o histórico não renova esse prazo. Ao abrir ou recarregar o app após dez minutos sem uma nova mensagem, a tela inicial é apresentada e a conversa anterior continua disponível no histórico dentro dos sete dias. O histórico da prévia fica em `.tools/chat/conversas.sqlite`, também ignorado pelo Git.
 
 ## Exemplos de perguntas
 
@@ -111,7 +111,9 @@ Quando o turno já possui evidências consultadas com sucesso, a quarta chamada 
 
 O fundo animado continua ativo durante o chat e a espera por respostas. A animação do mascote fica restrita à tela inicial; pausa manual, movimento reduzido e aba oculta continuam respeitados.
 
-Ao abrir ou recarregar a página, a interface aguarda o histórico mostrando “Carregando sua sessão…”. A tela inicial só aparece depois de confirmar uma sessão sem mensagens. Se a recuperação falhar, o erro fica visível e o envio permanece bloqueado; a falha não é apresentada como uma conversa nova. Mensagens não são copiadas para um cache no navegador por esse ajuste.
+Ao abrir ou recarregar a página, a interface aguarda o histórico mostrando “Carregando sua sessão…”. Nos primeiros dez minutos após uma resposta, retoma a conversa selecionada; depois desse intervalo abre a tela inicial sem apagar as conversas ainda retidas. O prazo é conferido na abertura, sem encerrar uma conversa que esteja em leitura na tela. Se a recuperação falhar, o erro fica visível e o envio permanece bloqueado; a falha não é apresentada como uma conversa nova. Mensagens não são copiadas para um cache no navegador por esse ajuste.
+
+A página Streamlit usa o mesmo fundo claro do Friedman e o componente ocupa a largura e a altura disponíveis abaixo da barra superior. O botão **Sair** permanece acessível nessa barra; o encaixe também acompanha o redimensionamento em telas menores.
 
 No serviço usado pelo Streamlit, a recuperação da sessão, sua renovação e a listagem de conversas usam uma única transação de banco. A renovação de uma sessão completa atualiza somente a validade e preserva conteúdo mais recente gravado durante uma recarga concorrente. Duas inicializações simultâneas da mesma identidade são coordenadas por lock transacional no PostgreSQL. Isso mantém os mesmos identificadores de sessão e as políticas de acesso; não representa serialização de todas as operações entre réplicas.
 

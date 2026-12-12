@@ -1,0 +1,33 @@
+/* Página anfitriã; o visual do chat continua isolado no componente. */
+[data-testid="stApp"], [data-testid="stHeader"] {
+  background: #f6f7f8;
+  color: #171a20;
+  color-scheme: light;
+}
+[data-testid="stHeader"] button { color: #596575; }
+[data-testid="stButton"] > button {
+  color: #171a20;
+  background: #f8fafc;
+  border-color: #cdd5df;
+}
+[data-testid="stMainBlockContainer"]:has(iframe[data-testid="stCustomComponentV1"]) {
+  padding: 60px 0 0;
+  margin: 0;
+  max-width: 100%;
+}
+[data-testid="stMain"]:has(iframe[data-testid="stCustomComponentV1"]) { overflow: hidden; }
+[data-testid="stMainBlockContainer"]:has(iframe[data-testid="stCustomComponentV1"]) [data-testid="stVerticalBlock"] { gap: 0; }
+iframe[data-testid="stCustomComponentV1"] {
+  display: block;
+  width: 100%;
+  height: calc(100dvh - 60px) !important;
+  min-height: 0;
+  border: 0;
+}
+.st-key-friedman_acesso {
+  position: fixed;
+  top: 10px;
+  left: 16px;
+  width: auto;
+  z-index: 1000000;
+}

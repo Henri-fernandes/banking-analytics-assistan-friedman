@@ -110,11 +110,11 @@ class Handler(BaseHTTPRequestHandler):
                                    'mensagens':[],'conversa':None,'estado_agente':None,'acesso':now}
         return sid,self.server.sessions[sid]
 
-    def _salvar(self,sid,session,requisicao=None):
+    def _salvar(self,sid,session,requisicao=None,arquivar=False):
         saved={k:session[k] for k in ('mensagens','estado_agente','csrf','conversa_id')}
         if self.server.store:
-            self.server.store.salvar(sid,saved,requisicao=requisicao)
-        elif session['mensagens']:
+            self.server.store.salvar(sid,saved,requisicao=requisicao,arquivar=arquivar)
+        elif session['mensagens'] and arquivar:
             self.server.archives.setdefault(sid,{})[session['conversa_id']]={**saved,'atualizado':time.time()}
             if requisicao is not None:
                 self.server.requests[(sid,session['conversa_id'],requisicao['id'])]={**requisicao,'atualizado':time.time()}
@@ -134,7 +134,16 @@ class Handler(BaseHTTPRequestHandler):
         if path in ('/api/conversa','/api/conversas','/api/preferencias'):
             try:
                 sid,s=self._sessao(criar=True)
-                if s is not None: self._salvar(sid,s)
+                if s is not None and self.server.store:
+                    restored,rows=self.server.store.restaurar(sid)
+                    if any(s.get(k)!=restored.get(k) for k in ('conversa_id','mensagens','estado_agente')):
+                        s['conversa']=None
+                    s.update(restored)
+                    if path!='/api/preferencias':
+                        self._enviar(200,{'csrf':s['csrf'],'mensagens':s['mensagens'],
+                            'conversa_id':s['conversa_id'],'conversas':rows},cookie=sid)
+                        return
+                elif s is not None: self._salvar(sid,s)
             except ValueError:
                 self._falha_consulta(503,'historico_indisponivel');return
             if s is None: self._enviar(503,{'erro':'Há muitas sessões locais abertas. Tente novamente mais tarde.'});return
@@ -248,7 +257,7 @@ class Handler(BaseHTTPRequestHandler):
                      'estado_agente':s['conversa'].exportar_estado()}
             public={'mensagem':message,'tipo':answer['tipo'],'conversa_id':s['conversa_id'],'fontes':sources,**graph}
             request={'id':request_id,'assinatura':digest,'resposta':public} if request_id else None
-            self._salvar(sid,updated,requisicao=request)
+            self._salvar(sid,updated,requisicao=request,arquivar=True)
             s.update(updated)
             self._enviar(200,{**public,'conversas':self._lista(sid)},cookie=sid)
         except ValueError as exc:

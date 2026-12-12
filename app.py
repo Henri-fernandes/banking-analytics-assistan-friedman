@@ -1,6 +1,7 @@
 """Entrypoint Streamlit; o servidor HTTP local não é iniciado na nuvem."""
 import hashlib
 import json
+from pathlib import Path
 
 import streamlit as st
 from streamlit.components.v1 import declare_component
@@ -33,8 +34,13 @@ def renderizar(backend,identity):
     st.rerun()
 
 
-def main():
+def configurar_pagina():
     st.set_page_config(page_title='Friedman',page_icon='💬',layout='wide')
+    st.html(Path(__file__).resolve().parent/'assistente/static/streamlit.css')
+
+
+def main():
+    configurar_pagina()
     try: config=dict(st.secrets['friedman']);policy=dict(st.secrets['autorizacao'])
     except (KeyError,FileNotFoundError): st.error('A implantação ainda precisa ser configurada pelo responsável.');st.stop()
     if not st.user.is_logged_in:
@@ -61,7 +67,8 @@ def main():
     fingerprint=hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest()
     try: backend=servico(fingerprint,config)
     except Exception: st.error('Não foi possível validar os serviços da implantação. Confira a configuração no servidor.');st.stop()
-    st.button('Sair',on_click=st.logout)
+    with st.container(key='friedman_acesso'):
+        st.button('Sair',on_click=st.logout)
     renderizar(backend,identity)
 
 
