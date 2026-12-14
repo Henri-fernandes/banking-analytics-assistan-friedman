@@ -16,10 +16,15 @@ def componente(versao):
 
 
 @st.cache_resource
-def servico(fingerprint,_config):
+def modelos():
     from fontes.embeddings import ModeloLocal
     from fontes.rerank import RerankerLocal
-    return criar_servico(_config,ModeloLocal(),RerankerLocal())
+    return ModeloLocal(),RerankerLocal()
+
+
+@st.cache_resource(max_entries=1)
+def servico(fingerprint,_config):
+    return criar_servico(_config,*modelos())
 
 
 def renderizar(backend,identity):
