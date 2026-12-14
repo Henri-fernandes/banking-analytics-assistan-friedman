@@ -69,3 +69,25 @@ iframe[data-testid="stCustomComponentV1"] {
   outline: 2px solid #315d88;
   outline-offset: 3px;
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .st-key-friedman_login {
+    animation: entrada-login 420ms ease-out both;
+  }
+  .friedman-login-intro img {
+    animation: saudacao-mascote 1.4s ease-in-out 420ms both;
+  }
+  .st-key-friedman_login [data-testid="stButton"] > button {
+    transition: background-color 150ms ease;
+  }
+}
+
+@keyframes entrada-login {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes saudacao-mascote {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
