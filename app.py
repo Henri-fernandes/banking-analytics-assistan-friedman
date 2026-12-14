@@ -1,6 +1,7 @@
 """Entrypoint Streamlit; o servidor HTTP local não é iniciado na nuvem."""
 import hashlib
 import json
+from base64 import b64encode
 from pathlib import Path
 
 import streamlit as st
@@ -44,13 +45,26 @@ def configurar_pagina():
     st.html(Path(__file__).resolve().parent/'assistente/static/streamlit.css')
 
 
+def renderizar_login():
+    mascote = Path(__file__).resolve().parent / 'assistente/static/assets/mascote/000.webp'
+    imagem = b64encode(mascote.read_bytes()).decode('ascii')
+    with st.container(key='friedman_login'):
+        st.html(f"""
+            <div class="friedman-login-intro">
+                <img src="data:image/webp;base64,{imagem}" alt="" width="112" height="141">
+                <h1>Friedman</h1>
+                <p>Assistente de análise de crédito PF e PJ</p>
+            </div>
+        """)
+        st.button('Entrar com Google', on_click=st.login, width='stretch')
+
+
 def main():
     configurar_pagina()
     try: config=dict(st.secrets['friedman']);policy=dict(st.secrets['autorizacao'])
     except (KeyError,FileNotFoundError): st.error('A implantação ainda precisa ser configurada pelo responsável.');st.stop()
     if not st.user.is_logged_in:
-        st.title('Friedman')
-        st.button('Entrar',on_click=st.login)
+        renderizar_login()
         st.stop()
     try:
         user=dict(st.user);user['is_logged_in']=st.user.is_logged_in

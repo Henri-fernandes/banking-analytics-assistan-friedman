@@ -31,3 +31,41 @@ iframe[data-testid="stCustomComponentV1"] {
   width: auto;
   z-index: 1000000;
 }
+
+[data-testid="stMainBlockContainer"]:has(.st-key-friedman_login) {
+  min-height: 90dvh;
+  display: grid;
+  align-content: center;
+}
+.st-key-friedman_login {
+  width: min(100%, 410px);
+  margin-inline: auto;
+  padding: clamp(20px, 5vw, 40px);
+  background: #fff;
+  border: 1px solid #dbe1e8;
+  border-radius: 24px;
+  box-shadow: 0 16px 40px #2430420d;
+}
+.friedman-login-intro { text-align: center; }
+.friedman-login-intro img { display: block; margin: 0 auto 12px; }
+.friedman-login-intro h1 {
+  margin: 0;
+  padding: 0;
+  color: #171a20;
+  font-size: clamp(28px, 7vw, 38px);
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+.friedman-login-intro p { margin: 8px 0 16px; color: #526071; }
+.st-key-friedman_login [data-testid="stButton"] > button {
+  background: #202a36;
+  color: #fff;
+  border-color: #202a36;
+}
+.st-key-friedman_login [data-testid="stButton"] > button:hover {
+  background: #36465a;
+}
+.st-key-friedman_login [data-testid="stButton"] > button:focus-visible {
+  outline: 2px solid #315d88;
+  outline-offset: 3px;
+}
