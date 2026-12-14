@@ -37,6 +37,32 @@ iframe[data-testid="stCustomComponentV1"] {
   display: grid;
   align-content: center;
 }
+[data-testid="stMain"]:has(.st-key-friedman_login) {
+  position: relative;
+  isolation: isolate;
+}
+[data-testid="stMain"]:has(.st-key-friedman_login)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 22% 30%, #dce7f2 0%, transparent 40%),
+    radial-gradient(ellipse at 80% 75%, #e0e8ef 0%, transparent 38%);
+}
+[data-testid="stMain"]:has(.st-key-friedman_login)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    linear-gradient(#607a9214 1px, transparent 1px),
+    linear-gradient(90deg, #607a9214 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(ellipse at center, #000 18%, transparent 78%);
+}
 .st-key-friedman_login {
   width: min(100%, 410px);
   margin-inline: auto;
@@ -71,6 +97,9 @@ iframe[data-testid="stCustomComponentV1"] {
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  [data-testid="stMain"]:has(.st-key-friedman_login)::before {
+    animation: fundo-login 3s ease-out both;
+  }
   .st-key-friedman_login {
     animation: entrada-login 420ms ease-out both;
   }
@@ -80,6 +109,11 @@ iframe[data-testid="stCustomComponentV1"] {
   .st-key-friedman_login [data-testid="stButton"] > button {
     transition: background-color 150ms ease;
   }
+}
+
+@keyframes fundo-login {
+  from { opacity: .45; transform: scale(.98); }
+  to { opacity: 1; transform: scale(1); }
 }
 
 @keyframes entrada-login {
