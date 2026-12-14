@@ -1,5 +1,6 @@
 """Configuração exclusiva do servidor; ausência de serviço bloqueia modo cloud."""
 from pathlib import Path
+import re
 from urllib.parse import urlsplit
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -14,8 +15,14 @@ def validar_configuracao(config):
     required=OBRIGATORIOS+(('QDRANT_URL','QDRANT_API_KEY') if provider=='qdrant' else ())
     missing=[k for k in required if not isinstance(config.get(k),str) or not config[k].strip()]
     if missing: raise ValueError('configuracao_nuvem_incompleta: '+', '.join(missing))
-    if config.get('GEMINI_FREE_TIER_CONFIRMED') is not True or len(config['SESSION_SECRET'])<32:
+    if (config.get('GEMINI_FREE_TIER_CONFIRMED') is not True
+            or not re.fullmatch(r'[A-Za-z0-9_-]{32,128}',config['SESSION_SECRET'])):
         raise ValueError('configuracao_nuvem_incompleta: plano gratuito e segredo de sessão')
+    if 'SESSION_SECRET_PREVIOUS' in config:
+        old=config['SESSION_SECRET_PREVIOUS']
+        if (not isinstance(old,str) or not re.fullmatch(r'[A-Za-z0-9_-]{32,128}',old)
+                or old==config['SESSION_SECRET']):
+            raise ValueError('configuracao_nuvem_incompleta: chave anterior de sessão inválida')
     for name in (('QDRANT_URL',) if provider=='qdrant' else ())+('LANGFUSE_BASE_URL',):
         url=urlsplit(config[name])
         host=url.hostname or ''
@@ -67,4 +74,6 @@ def criar_servico(config,embedding,reranker):
                              indice=indice(identity),escopo=identity['workspace'],reranker=reranker)
         return Conversa(backend=Gemini(chave=config['GEMINI_API_KEY'],gratuito=True),
                         recuperador=search,metodo_busca='hibrida',observador=observer)
-    return ServicoConversa(store,factory,config['SESSION_SECRET'].encode())
+    old=config.get('SESSION_SECRET_PREVIOUS')
+    return ServicoConversa(store,factory,config['SESSION_SECRET'].encode(),
+                           chave_anterior=old.encode() if old is not None else None)

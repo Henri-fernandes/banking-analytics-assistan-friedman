@@ -173,6 +173,10 @@ A opção administrativa `--renovar-senha` gera uma nova credencial. Um arquivo 
 
 As políticas de RLS restringem as linhas pela identidade derivada no backend autenticado, com contexto que termina na transação. Chaves vazias ou fora do formato SHA-256 são recusadas. Essa proteção cobre erros de filtro e acesso cruzado entre usuários; o backend e sua credencial continuam sendo componentes confiáveis. A retenção é aplicada por identidade em acessos e limpeza explícita; a execução periódica remota ainda depende do worker.
 
+O backend suporta a renovação da chave de identificação do histórico sem alterar a identidade Google. Durante uma troca controlada, a configuração temporária `SESSION_SECRET_PREVIOUS` permite localizar o estado anterior da mesma identidade e workspace e transferi-lo para a chave atual. A cópia e a remoção acontecem na mesma transação, com locks e contextos de RLS próprios; datas, gráficos, preferências e respostas idempotentes são preservados. Registros expirados não são recuperados. Conflitos no destino ou volumes acima de 500 registros ou cinco milhões de caracteres interrompem a operação sem alterações parciais.
+
+Não troque `SESSION_SECRET` isoladamente. Publique primeiro o suporte, interrompa escritas com a configuração antiga e atualize as credenciais de runtime junto dos Secrets. Depois de conferir login e histórico para os usuários autorizados, retire a chave anterior e reinicie as instâncias para descartar configurações em cache. A configuração normal não contém `SESSION_SECRET_PREVIOUS`; enquanto ela estiver presente, cada requisição faz uma verificação transacional adicional. Os testes controlados e a validação com dados sintéticos no Supabase não substituem a confirmação dessa troca no host.
+
 O certificado público `deploy/supabase-ca.crt` foi baixado pelo autor no painel Supabase. A integração de nuvem fornece esse arquivo explicitamente; chamadas diretas ao adaptador também devem informar a CA do serviço. A credencial administrativa não deve ser copiada para a implantação.
 
 Para preparar e publicar o índice documental no mesmo Supabase, depois do histórico e dos modelos locais:

@@ -31,6 +31,7 @@ for pattern,mime in [('mascote/*.webp','image/webp'),('formulas/*.svg','image/sv
         name=asset.relative_to(STATIC).as_posix()
         ASSETS['/'+name]=(name,mime)
 ERROS={
+    'historico_migracao_indisponivel':'O histórico está temporariamente indisponível. O responsável precisa verificar sua atualização.',
     'modelo_nao_configurado':'A conexão com o assistente ainda não foi configurada neste computador.',
     'plano_nao_confirmado':'A configuração da conta gratuita precisa ser confirmada neste computador.',
     'cota_esgotada':'A cota gratuita foi atingida. Aguarde a renovação para continuar.',

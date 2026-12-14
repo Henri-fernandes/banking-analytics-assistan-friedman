@@ -5,9 +5,11 @@ Persistência é injetada: o adapter não presume que disco local seja durável 
 """
 import hashlib
 import hmac
+import base64
 from io import BytesIO
 import json
 import secrets
+import re
 import threading
 import time
 from types import SimpleNamespace
@@ -17,6 +19,14 @@ from contextlib import contextmanager
 from assistente.web import Handler,ERROS
 
 ROTAS={'/api/conversa','/api/conversas','/api/nova','/api/abrir','/api/mensagem','/api/preferencias'}
+
+
+def sid_identidade(identidade,chave):
+    if not isinstance(identidade,dict) or any(not isinstance(identidade.get(k),str) or
+        not 1<=len(identidade[k])<=300 for k in ('iss','sub','workspace')):
+        raise ValueError('acesso_negado: identidade autorizada obrigatória')
+    raw=json.dumps([identidade[k] for k in ('iss','sub','workspace')]).encode()
+    return base64.urlsafe_b64encode(hmac.new(chave,raw,hashlib.sha256).digest()).decode().rstrip('=')
 
 
 class _Transporte(Handler):
@@ -33,9 +43,15 @@ class _Transporte(Handler):
 
 
 class ServicoConversa:
-    def __init__(self,armazenamento,factory,chave):
-        if armazenamento is None or not isinstance(chave,bytes) or len(chave)<32:
+    def __init__(self,armazenamento,factory,chave,chave_anterior=None):
+        if armazenamento is None or not isinstance(chave,bytes) or not re.fullmatch(rb'[A-Za-z0-9_-]{32,128}',chave):
             raise ValueError('configuracao_nuvem_incompleta: armazenamento e chave de sessão obrigatórios')
+        if chave_anterior is not None and (not isinstance(chave_anterior,bytes)
+                or not re.fullmatch(rb'[A-Za-z0-9_-]{32,128}',chave_anterior)
+                or hmac.compare_digest(chave,chave_anterior)
+                or not callable(getattr(armazenamento,'migrar',None))):
+            raise ValueError('configuracao_nuvem_incompleta: chave anterior de sessão inválida')
+        self.chave_anterior=chave_anterior
         self.chave=chave;self.factory=factory;self.store=armazenamento
         self.guard=threading.Lock();self.locks={}
 
@@ -57,10 +73,11 @@ class ServicoConversa:
             raise ValueError('acesso_negado: identidade autorizada obrigatória')
         if path not in ROTAS: return 404,{'erro':'Operação não permitida.'}
         if not isinstance(csrf,str) or len(csrf)>100: return 400,{'erro':'Pedido inválido.'}
-        raw=json.dumps([identidade[k] for k in ('iss','sub','workspace')]).encode()
-        import base64
-        sid=base64.urlsafe_b64encode(hmac.new(self.chave,raw,hashlib.sha256).digest()).decode().rstrip('=')
+        sid=sid_identidade(identidade,self.chave)
         with self._exclusivo(sid):
+            if self.chave_anterior is not None:
+                try:self.store.migrar(sid_identidade(identidade,self.chave_anterior),sid)
+                except ValueError:return 503,{'erro':ERROS['historico_migracao_indisponivel']}
             if body is None and path=='/api/conversa':
                 try: state,conversas=self.store.restaurar(sid)
                 except ValueError: return 503,{'erro':ERROS['historico_indisponivel']}

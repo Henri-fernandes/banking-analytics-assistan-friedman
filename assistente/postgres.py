@@ -29,6 +29,9 @@ class HistoricoPostgres(HistoricoLocal):
         lock=int.from_bytes(hashlib.sha256(('friedman:sessao:'+key).encode()).digest()[:8],'big',signed=True)
         conn.execute('SELECT pg_advisory_xact_lock(?)',(lock,))
 
+    def _definir_identidade(self,conn,key):
+        conn.execute("SELECT set_config('friedman.chave',?,true)",(key,))
+
     def _conexao(self,sid=None):
         if not isinstance(sid,str) or not sid:
             raise ValueError('historico_indisponivel: identidade obrigatória para armazenamento remoto')

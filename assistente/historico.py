@@ -47,8 +47,26 @@ class HistoricoLocal:
         return self._conectar()
 
     def _bloquear_sessao(self,conn,key):
-        # SQLite serializa as escritas iniciadas pela limpeza abaixo.
+        # Adquirir a reserva de escrita antes das leituras de uma migração.
+        conn.execute('UPDATE sessoes SET atualizado=atualizado WHERE 0')
+
+    def _definir_identidade(self,conn,key):
+        # SQLite é local; filtros explícitos continuam obrigatórios no núcleo.
         pass
+
+    def migrar(self,sid_anterior,sid_atual):
+        if (not isinstance(sid_anterior,str) or not isinstance(sid_atual,str)
+                or not re.fullmatch(r'[A-Za-z0-9_-]{43}',sid_anterior)
+                or not re.fullmatch(r'[A-Za-z0-9_-]{43}',sid_atual) or sid_anterior==sid_atual):
+            raise ValueError('historico_migracao_indisponivel: identificadores inválidos')
+        from assistente.migracao_historico import migrar
+        origem=hashlib.sha256(sid_anterior.encode()).hexdigest()
+        destino=hashlib.sha256(sid_atual.encode()).hexdigest()
+        try:
+            with closing(self._conexao(sid_atual)) as conn,conn:
+                return migrar(conn,origem,destino,self._definir_identidade,self._bloquear_sessao)
+        except Exception:
+            raise ValueError('historico_migracao_indisponivel: não foi possível atualizar o histórico com segurança') from None
 
     def _limpar_registros(self,conn,tabelas):
         for table in tabelas:

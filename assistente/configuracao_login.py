@@ -15,6 +15,7 @@ METADATA = 'https://accounts.google.com/.well-known/openid-configuration'
 LOCAL = 'http://localhost:8501/oauth2callback'
 CAMPOS = {'client_id', 'client_secret', 'redirect_uris', 'email', 'workspace',
           'cookie_secret', 'session_secret'}
+OPCIONAIS = {'session_secret_previous'}
 
 
 def _cliente(web):
@@ -31,7 +32,7 @@ def _cliente(web):
 
 
 def _validar(config):
-    if not isinstance(config, dict) or set(config) != CAMPOS:
+    if not isinstance(config, dict) or not CAMPOS <= set(config) or set(config)-CAMPOS-OPCIONAIS:
         raise ValueError('login_invalido: configuração privada inválida')
     web = _cliente(config)
     email, scope = config['email'], config['workspace']
@@ -39,11 +40,12 @@ def _validar(config):
         raise ValueError('login_invalido: informe o e-mail exato da conta que terá acesso')
     if not isinstance(scope, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,99}', scope):
         raise ValueError('login_invalido: workspace inválido')
-    for key in ('cookie_secret', 'session_secret'):
+    keys=('cookie_secret','session_secret')+tuple(k for k in OPCIONAIS if k in config)
+    for key in keys:
         if not isinstance(config[key], str) or not re.fullmatch(r'[A-Za-z0-9_-]{43,128}', config[key]):
             raise ValueError('login_invalido: configuração de identidade inválida; restaure o arquivo privado')
-    if config['cookie_secret'] == config['session_secret']:
-        raise ValueError('login_invalido: os dois segredos de identidade devem ser diferentes')
+    if len({config[k] for k in keys})!=len(keys):
+        raise ValueError('login_invalido: os segredos de identidade devem ser diferentes')
     return {**config, **web}
 
 
@@ -90,7 +92,8 @@ def importar(origem, email, workspace='demonstracao', *, caminho=CONFIG, atualiz
         raise ValueError('login_invalido: selecione o JSON baixado do cliente OAuth Web') from None
     config = _validar({**_cliente(document['web']), 'email': email, 'workspace': workspace,
         'cookie_secret': old.get('cookie_secret') or secrets.token_urlsafe(48),
-        'session_secret': old.get('session_secret') or secrets.token_urlsafe(48)})
+        'session_secret': old.get('session_secret') or secrets.token_urlsafe(48),
+        **({k:old[k] for k in OPCIONAIS if k in old})})
     _gravar(path, json.dumps(config, ensure_ascii=False, indent=2)+'\n', atualizar=bool(old))
 
 
@@ -129,7 +132,9 @@ def montar_segredos(login, redirect, *, gemini, gratuito, postgres, langfuse):
     config = validar_configuracao({**validar_langfuse(langfuse),
         'GEMINI_API_KEY': gemini, 'GEMINI_FREE_TIER_CONFIRMED': gratuito,
         'DATABASE_URL': url_runtime(pg), 'DATABASE_SSLROOTCERT': 'deploy/supabase-ca.crt',
-        'VECTOR_BACKEND': 'pgvector', 'SESSION_SECRET': login['session_secret']})
+        'VECTOR_BACKEND': 'pgvector', 'SESSION_SECRET': login['session_secret'],
+        **({'SESSION_SECRET_PREVIOUS':login['session_secret_previous']}
+           if 'session_secret_previous' in login else {})})
     auth = {'redirect_uri': redirect, 'cookie_secret': login['cookie_secret'],
             'client_id': login['client_id'], 'client_secret': login['client_secret'],
             'server_metadata_url': METADATA}
