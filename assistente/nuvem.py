@@ -9,6 +9,9 @@ OBRIGATORIOS=('GEMINI_API_KEY','DATABASE_URL',
 
 
 def validar_configuracao(config):
+    if 'GROQ_API_KEY' in config and (not isinstance(config['GROQ_API_KEY'],str)
+            or not re.fullmatch(r'gsk_[A-Za-z0-9_-]{20,256}',config['GROQ_API_KEY'])):
+        raise ValueError('configuracao_nuvem_incompleta: GROQ_API_KEY inválida')
     if type(config.get('RERANK_ENABLED', False)) is not bool:
         raise ValueError('configuracao_nuvem_incompleta: RERANK_ENABLED deve ser booleano')
     provider=config.get('VECTOR_BACKEND','qdrant')
@@ -75,7 +78,13 @@ def criar_servico(config,embedding=None,reranker=None,*,carregar_modelos=None):
         modelo,ranking=carregar_modelos() if carregar_modelos else (embedding,reranker)
         search=BuscaSemantica(ROOT/'output/pdf/regras_credito_v1.pdf',backend=modelo,
                              indice=indice(identity),escopo=identity['workspace'],reranker=ranking)
-        return Conversa(backend=Gemini(chave=config['GEMINI_API_KEY'],gratuito=True),
+        argumentos={'chave':config['GEMINI_API_KEY'],'gratuito':True}
+        if 'GROQ_API_KEY' in config:
+            from assistente.groq import GeminiComReserva
+            backend=GeminiComReserva(config['GROQ_API_KEY'],**argumentos)
+        else:
+            backend=Gemini(**argumentos)
+        return Conversa(backend=backend,
                         recuperador=search,metodo_busca='hibrida',observador=observer)
     old=config.get('SESSION_SECRET_PREVIOUS')
     return ServicoConversa(store,factory,config['SESSION_SECRET'].encode(),
