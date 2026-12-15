@@ -9,6 +9,8 @@ OBRIGATORIOS=('GEMINI_API_KEY','DATABASE_URL',
 
 
 def validar_configuracao(config):
+    if type(config.get('RERANK_ENABLED', False)) is not bool:
+        raise ValueError('configuracao_nuvem_incompleta: RERANK_ENABLED deve ser booleano')
     provider=config.get('VECTOR_BACKEND','qdrant')
     if provider not in ('qdrant','pgvector'):
         raise ValueError('configuracao_nuvem_incompleta: provedor vetorial desconhecido')

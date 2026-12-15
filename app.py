@@ -17,15 +17,23 @@ def componente(versao):
 
 
 @st.cache_resource
-def modelos():
+def modelo_embeddings():
     from fontes.embeddings import ModeloLocal
+    return ModeloLocal()
+
+
+@st.cache_resource
+def modelo_rerank():
     from fontes.rerank import RerankerLocal
-    return ModeloLocal(),RerankerLocal()
+    return RerankerLocal()
 
 
 @st.cache_resource(max_entries=1)
 def servico(fingerprint,_config):
-    return criar_servico(_config,carregar_modelos=modelos)
+    def carregar_modelos():
+        ranking = modelo_rerank() if _config.get('RERANK_ENABLED', False) else None
+        return modelo_embeddings(),ranking
+    return criar_servico(_config,carregar_modelos=carregar_modelos)
 
 
 def renderizar(backend,identity):
@@ -73,14 +81,17 @@ def main():
     except ValueError as exc: st.error(str(exc));st.stop()
     from fontes.embeddings import CACHE
     from fontes.rerank import CACHE as RERANK_CACHE
-    if not (CACHE/'manifesto.json').exists() or not (RERANK_CACHE/'manifesto.json').exists():
+    usar_rerank = config.get('RERANK_ENABLED', False)
+    if not (CACHE/'manifesto.json').exists() or (usar_rerank and not (RERANK_CACHE/'manifesto.json').exists()):
         st.info('Os modelos desta implantação ainda precisam ser preparados pelo responsável.')
         if user.get('email') in policy.get('administradores',[]):
             if st.button('Preparar modelos públicos nesta implantação'):
                 from fontes.embeddings import preparar_modelo
                 from fontes.rerank import preparar_reranker
                 with st.spinner('Preparando os modelos de revisão fixa…'):
-                    preparar_modelo();preparar_reranker()
+                    preparar_modelo()
+                    if usar_rerank:
+                        preparar_reranker()
                 st.rerun()
         st.stop()
     fingerprint=hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest()
