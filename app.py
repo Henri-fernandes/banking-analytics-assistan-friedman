@@ -25,7 +25,7 @@ def modelos():
 
 @st.cache_resource(max_entries=1)
 def servico(fingerprint,_config):
-    return criar_servico(_config,*modelos())
+    return criar_servico(_config,carregar_modelos=modelos)
 
 
 def renderizar(backend,identity):

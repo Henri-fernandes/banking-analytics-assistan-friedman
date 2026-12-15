@@ -43,7 +43,7 @@ def identidade_autorizada(user,policy):
     return {'iss':user['iss'],'sub':user['sub'],'workspace':workspace}
 
 
-def criar_servico(config,embedding,reranker):
+def criar_servico(config,embedding=None,reranker=None,*,carregar_modelos=None):
     config=validar_configuracao(config)
     from langfuse import Langfuse
     from assistente.postgres import historico_postgres
@@ -70,8 +70,9 @@ def criar_servico(config,embedding,reranker):
     store=historico_postgres(config['DATABASE_URL'],certificado=ca)
     observer=ObservadorLangfuse(langfuse)
     def factory(identity):
-        search=BuscaSemantica(ROOT/'output/pdf/regras_credito_v1.pdf',backend=embedding,
-                             indice=indice(identity),escopo=identity['workspace'],reranker=reranker)
+        modelo,ranking=carregar_modelos() if carregar_modelos else (embedding,reranker)
+        search=BuscaSemantica(ROOT/'output/pdf/regras_credito_v1.pdf',backend=modelo,
+                             indice=indice(identity),escopo=identity['workspace'],reranker=ranking)
         return Conversa(backend=Gemini(chave=config['GEMINI_API_KEY'],gratuito=True),
                         recuperador=search,metodo_busca='hibrida',observador=observer)
     old=config.get('SESSION_SECRET_PREVIOUS')
