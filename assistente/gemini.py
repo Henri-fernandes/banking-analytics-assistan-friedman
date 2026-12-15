@@ -1,6 +1,7 @@
 """Transporte REST do Gemini com uma nova tentativa apenas para HTTP 503."""
 import getpass
 import json
+import logging
 import os
 from pathlib import Path
 import socket
@@ -12,6 +13,7 @@ import urllib.request
 ROOT=Path(__file__).resolve().parents[1]
 CONFIG=ROOT/'.env'
 MODELO='gemini-3.5-flash-lite'
+LOGGER=logging.getLogger(__name__)
 SCHEMA_GRAFICO={'type':'OBJECT','properties':{
     'evidencia_id':{'type':'STRING'},
     'evidencia_ids':{'type':'ARRAY','items':{'type':'STRING'}},
@@ -72,6 +74,7 @@ class Gemini:
                 data=data,headers={'Content-Type':'application/json','x-goog-api-key':self.chave},method='POST')
         limite=min(20,max(0.1,timeout))
         inicio=time.monotonic()
+        tentativas=1
         try:
             # urlopen mantém o contexto TLS padrão. O handler bloqueia envio da chave a outro host.
             opener=urllib.request.build_opener(SemRedirecionamento())
@@ -86,11 +89,18 @@ class Gemini:
                 restante=limite-(time.monotonic()-inicio)
                 if restante<=0:
                     raise
+                tentativas+=1
                 with opener.open(request,timeout=restante) as response: raw=response.read(1_000_001)
         except urllib.error.HTTPError as exc:
+            LOGGER.warning('gemini_falha http=%d tentativas=%d duracao_ms=%d',
+                           exc.code,tentativas,int((time.monotonic()-inicio)*1000))
             status={400:'requisicao_modelo_invalida',401:'credencial_invalida',403:'acesso_modelo_negado',429:'cota_esgotada'}.get(exc.code,'modelo_indisponivel')
             raise ValueError(status+': chamada interrompida') from None
-        except (urllib.error.URLError,TimeoutError,socket.timeout,OSError):
+        except (urllib.error.URLError,TimeoutError,socket.timeout,OSError) as exc:
+            causa=exc.reason if isinstance(exc,urllib.error.URLError) else exc
+            motivo='tempo_excedido' if isinstance(causa,TimeoutError) else 'falha_rede'
+            LOGGER.warning('gemini_falha motivo=%s tentativas=%d duracao_ms=%d',
+                           motivo,tentativas,int((time.monotonic()-inicio)*1000))
             raise ValueError('modelo_indisponivel: falha de rede ou tempo excedido') from None
         try:
             if len(raw)>1_000_000: raise ValueError('Resposta excessiva')
