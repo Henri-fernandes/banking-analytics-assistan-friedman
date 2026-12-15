@@ -1,5 +1,6 @@
 """Provedor de reserva para a conversa financeira."""
 import json
+import logging
 import time
 import urllib.error
 import urllib.request
@@ -9,6 +10,7 @@ from assistente.gemini import Gemini, SemRedirecionamento
 
 MODELO = 'openai/gpt-oss-20b'
 URL = 'https://api.groq.com/openai/v1/chat/completions'
+LOGGER = logging.getLogger(__name__)
 
 
 def mensagens_groq(contents, instrucao):
@@ -104,4 +106,5 @@ class GeminiComReserva(Gemini):
         self.modelo_efetivo = self.reserva.modelo_efetivo
         resposta = self.reserva.gerar(contents, declaracoes, instrucao, restante, finalizar=finalizar)
         self.uso = self.reserva.uso
+        LOGGER.warning('groq_reserva_ok modelo=%s', self.modelo_efetivo)
         return resposta
