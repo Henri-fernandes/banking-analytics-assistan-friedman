@@ -1,10 +1,11 @@
-"""Transporte REST do Gemini. Sem retries, ferramentas remotas ou segredo no URL."""
+"""Transporte REST do Gemini com uma nova tentativa apenas para HTTP 503."""
 import getpass
 import json
 import os
 from pathlib import Path
 import socket
 import math
+import time
 import urllib.error
 import urllib.request
 
@@ -69,13 +70,26 @@ class Gemini:
         data=json.dumps(payload,ensure_ascii=False,allow_nan=False).encode('utf-8')
         request=urllib.request.Request(f'https://generativelanguage.googleapis.com/v1beta/models/{MODELO}:generateContent',
                 data=data,headers={'Content-Type':'application/json','x-goog-api-key':self.chave},method='POST')
+        limite=min(20,max(0.1,timeout))
+        inicio=time.monotonic()
         try:
             # urlopen mantém o contexto TLS padrão. O handler bloqueia envio da chave a outro host.
             opener=urllib.request.build_opener(SemRedirecionamento())
-            with opener.open(request,timeout=min(20,max(0.1,timeout))) as response: raw=response.read(1_000_001)
+            try:
+                with opener.open(request,timeout=limite) as response: raw=response.read(1_000_001)
+            except urllib.error.HTTPError as exc:
+                restante=limite-(time.monotonic()-inicio)
+                if exc.code!=503 or restante<=0.75:
+                    raise
+                exc.close()
+                time.sleep(0.5)
+                restante=limite-(time.monotonic()-inicio)
+                if restante<=0:
+                    raise
+                with opener.open(request,timeout=restante) as response: raw=response.read(1_000_001)
         except urllib.error.HTTPError as exc:
             status={400:'requisicao_modelo_invalida',401:'credencial_invalida',403:'acesso_modelo_negado',429:'cota_esgotada'}.get(exc.code,'modelo_indisponivel')
-            raise ValueError(status+': chamada interrompida; sem repetição automática') from None
+            raise ValueError(status+': chamada interrompida') from None
         except (urllib.error.URLError,TimeoutError,socket.timeout,OSError):
             raise ValueError('modelo_indisponivel: falha de rede ou tempo excedido') from None
         try:
