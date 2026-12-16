@@ -365,6 +365,10 @@ class Conversa:
                     r'(?: \(dias_atraso\s*>=\s*\2\))?(?=\.)',
                     r'\1 considera contratos com \2 dias ou mais de atraso',
                     answer['mensagem'],flags=re.IGNORECASE)
+                answer['mensagem']=re.sub(
+                    r'\bO cálculo utiliza (?:um )?limiar inclusivo para os dias de atraso e divide ',
+                    'Para calcular o indicador, divida ',
+                    answer['mensagem'],flags=re.IGNORECASE)
                 self.historico=previous+contents[len(selected):];self.evidencias=evidence;self.turnos+=1
                 self.recorte_ativo=recorte_das_evidencias([evidence[i] for i in ids],self.recorte_ativo)
                 return result('ok',resposta=answer,evidencias={i:evidence[i] for i in dict.fromkeys(ids)},
