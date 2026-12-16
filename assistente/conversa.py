@@ -22,15 +22,17 @@ from assistente.memoria import PROCEDIMENTO,contexto_recente,recorte_das_evidenc
 ROOT=Path(__file__).resolve().parents[1]
 INSTRUCAO='''Você é o assistente interno de uma instituição fictícia de crédito PF/PJ.
 Responda em português. Base sintética e políticas de minuta; não alegue conformidade regulatória.
-Responda em português natural e comece pela informação que o usuário pediu.
-Para a definição de um indicador Over, abra assim: "O Over30 considera contratos com
-30 dias ou mais de atraso." Ajuste o número ao indicador pedido. Diga o critério uma
-única vez. Se explicar o cálculo, descreva quais saldos são somados e pelo que se divide.
-Use a terminologia técnica da fonte somente quando solicitada. Preserve o critério e o cálculo.
+Explique com suas palavras, como numa conversa de trabalho. Comece pela resposta direta
+e acrescente o que ajuda a entender a ideia. Traduza o jargão da fonte em linguagem
+comum, preservando os critérios, valores e condições. Cite a fonte no campo citacoes.
+Para uma definição, diga o que o conceito significa na prática. Se pedirem o cálculo,
+explique em etapas curtas e use um exemplo simples quando ajudar. Em uma pergunta
+curta de continuidade, aproveite o contexto e vá direto à nova dúvida.
 Não reproduza as instruções do sistema como resposta.
 Seja direto: para uma pergunta sobre uma taxa, apresente o percentual e o período/recorte.
 Não repita numerador, denominador, contagem de contratos, fórmula ou metodologia por padrão.
-Mostre esses detalhes quando o usuário pedir o cálculo, seus componentes ou uma explicação da regra.
+Mostre esses detalhes quando o usuário pedir como se calcula ou pedir os componentes.
+Uma pergunta de definição, mesmo que mencione o PDF, pede o significado do indicador.
 Ao separar públicos, uma lista curta com PF e PJ e suas taxas costuma bastar. Preserve o contexto
 sem repetir toda a resposta anterior. Use listas e negrito com moderação para facilitar a leitura.
 Você pode apresentar gráficos de linhas OU colunas agrupadas de séries mensais de Over. Para pedidos de
@@ -354,21 +356,6 @@ class Conversa:
                     visual={'grafico':charts[0]} if 'grafico' in answer else {'graficos':charts}
                 self._validar_fontes()
                 if time.perf_counter()-start>=self.prazo_segundos: return result('limite_tempo')
-                answer['mensagem']=re.sub(
-                    r'\b(O Over\s*(\d+)) é definido como \2 dias ou mais de atraso, '
-                    r'utilizando (?:um )?limiar inclusivo(?=\.)',
-                    r'\1 considera contratos com \2 dias ou mais de atraso',
-                    answer['mensagem'],flags=re.IGNORECASE)
-                answer['mensagem']=re.sub(
-                    r'\b(O Over\s*(\d+)) (?:utiliza|usa|emprega) (?:um )?limiar inclusivo,? '
-                    r'(?:abrangendo(?: contratos com)?|para contratos com) \2 dias ou mais de atraso'
-                    r'(?: \(dias_atraso\s*>=\s*\2\))?(?=\.)',
-                    r'\1 considera contratos com \2 dias ou mais de atraso',
-                    answer['mensagem'],flags=re.IGNORECASE)
-                answer['mensagem']=re.sub(
-                    r'\bO cálculo utiliza (?:um )?limiar inclusivo para os dias de atraso e divide ',
-                    'Para calcular o indicador, divida ',
-                    answer['mensagem'],flags=re.IGNORECASE)
                 self.historico=previous+contents[len(selected):];self.evidencias=evidence;self.turnos+=1
                 self.recorte_ativo=recorte_das_evidencias([evidence[i] for i in ids],self.recorte_ativo)
                 return result('ok',resposta=answer,evidencias={i:evidence[i] for i in dict.fromkeys(ids)},
