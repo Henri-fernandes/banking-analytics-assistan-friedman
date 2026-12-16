@@ -355,6 +355,11 @@ class Conversa:
                 self._validar_fontes()
                 if time.perf_counter()-start>=self.prazo_segundos: return result('limite_tempo')
                 answer['mensagem']=re.sub(
+                    r'\b(O Over\s*(\d+)) é definido como \2 dias ou mais de atraso, '
+                    r'utilizando (?:um )?limiar inclusivo(?=\.)',
+                    r'\1 considera contratos com \2 dias ou mais de atraso',
+                    answer['mensagem'],flags=re.IGNORECASE)
+                answer['mensagem']=re.sub(
                     r'\b(O Over\s*(\d+)) (?:utiliza|usa|emprega) (?:um )?limiar inclusivo,? '
                     r'(?:abrangendo|para contratos com) \2 dias ou mais de atraso'
                     r'(?: \(dias_atraso\s*>=\s*\2\))?(?=\.)',
