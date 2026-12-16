@@ -260,6 +260,22 @@ class Conversa:
                 # Estimativa explícita, não contagem exata do tokenizer do provedor.
                 tamanho=len(json.dumps({'contents':contents,'instruction':instruction,'tools':DECLARACOES},ensure_ascii=False).encode())
                 execution['contexto']={'bytes':tamanho,'tokens_estimados':(tamanho+2)//3,'orcamento_tokens_estimados':self.orcamento_tokens}
+                excedeu_caracteres=len(json.dumps(contents,ensure_ascii=False))+len(instruction)>30_000
+                if execution['contexto']['tokens_estimados']>self.orcamento_tokens or excedeu_caracteres:
+                    dialogo=[]
+                    for mensagem in selected:
+                        partes=mensagem['parts']
+                        if any('functionCall' in parte or 'functionResponse' in parte for parte in partes):
+                            continue
+                        texto=[{'text':parte['text']} for parte in partes if 'text' in parte and not parte.get('thought')]
+                        if texto:
+                            dialogo.append({'role':mensagem['role'],'parts':texto})
+                    if dialogo!=selected:
+                        contents=dialogo+contents[len(selected):]
+                        selected=dialogo
+                        tamanho=len(json.dumps({'contents':contents,'instruction':instruction,'tools':DECLARACOES},ensure_ascii=False).encode())
+                        execution['contexto']['bytes']=tamanho
+                        execution['contexto']['tokens_estimados']=(tamanho+2)//3
                 if execution['contexto']['tokens_estimados']>self.orcamento_tokens:
                     return result('limite_contexto',erro='Contexto excede o orçamento estimado; restrinja a pergunta.')
                 if len(json.dumps(contents,ensure_ascii=False))+len(instruction)>30_000:
