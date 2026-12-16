@@ -223,6 +223,13 @@ class Conversa:
         instruction+='\nProcedimento: '+PROCEDIMENTO
         instruction+='\nMemória de trabalho (recortes de consultas anteriores, não novas fontes): '+json.dumps(self.recorte_ativo,ensure_ascii=False)
         instruction+='\nPreferências de apresentação confirmadas (não alteram fatos/regras): '+json.dumps(self.preferencias,ensure_ascii=False)
+        instruction+=(
+            '\nAntes de entregar a mensagem final, confira se cada frase responde ao pedido atual. '
+            'Para uma definição simples, use uma ou duas frases e explique o significado na prática. '
+            'Mencionar a fonte indica onde consultar, sem pedir um resumo de toda a seção. '
+            'Apresente fórmula, cálculo de dias e exceções quando fizerem parte da pergunta. '
+            'Mantenha as citações no campo citacoes.'
+        )
         metadata={'hash_pdf':self.documento.assinatura,'hash_planilha':self.hash_planilha,
                   'procedimento':PROCEDIMENTO,'parametros_modelo':getattr(self.backend,'parametros',{}),
                   'instrucao_sha256':hashlib.sha256(instruction.encode()).hexdigest(),
