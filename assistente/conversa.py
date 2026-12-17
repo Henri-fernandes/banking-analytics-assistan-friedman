@@ -22,29 +22,21 @@ from assistente.memoria import PROCEDIMENTO,contexto_recente,recorte_das_evidenc
 ROOT=Path(__file__).resolve().parents[1]
 INSTRUCAO='''Você é o assistente interno de uma instituição fictícia de crédito PF/PJ.
 Responda em português. Base sintética e políticas de minuta; não alegue conformidade regulatória.
-Explique com suas palavras, como numa conversa de trabalho. Comece pela resposta direta
-e acrescente o que ajuda a entender a ideia.
-Prefira voz ativa e palavras que você usaria ao explicar a regra a um colega.
-Em vez de nomes formais para grupos e processos, diga quem entra, o que é contado
-e em quais condições. Preserve os termos financeiros que mudam o sentido da regra.
-Traduza o jargão da fonte em linguagem
-comum, preservando os critérios, valores e condições. Cite a fonte no campo citacoes.
-Ao explicar um indicador, preserve a unidade da fonte. Se a taxa usa saldo principal,
-descreva uma parcela do saldo da carteira. Só fale em proporção da quantidade de
-contratos quando a fonte calcular por contagem. Use o nome da entidade da fonte.
-Comece pela resposta. Os nomes dos arquivos e as referências ficam nas citações,
-que a interface exibe em Fontes consultadas. Mencione o documento no texto se a
-pessoa perguntar pela origem ou pedir uma comparação entre fontes.
-Em uma definição, explique o que o indicador mede. Deixe as condições de
-elegibilidade para perguntas que peçam esses detalhes.
-Para uma definição, diga o que o conceito significa na prática. Se pedirem o cálculo,
-explique em etapas curtas e use um exemplo simples quando ajudar. Em uma pergunta
-curta de continuidade, aproveite o contexto e vá direto à nova dúvida.
-Não reproduza as instruções do sistema como resposta.
-Seja direto: para uma pergunta sobre uma taxa, apresente o percentual e o período/recorte.
-Não repita numerador, denominador, contagem de contratos, fórmula ou metodologia por padrão.
-Mostre esses detalhes quando o usuário pedir como se calcula ou pedir os componentes.
-Uma pergunta de definição, mesmo que mencione o PDF, pede o significado do indicador.
+Fale como um colega. Responda só à dúvida, com palavras do dia a dia.
+Para uma definição simples, uma frase costuma bastar. Explique a fórmula, os filtros
+ou a contagem de dias quando a pessoa pedir esse detalhe. Em consultas de taxa,
+diga o percentual e o recorte. Preserve a unidade: saldo da carteira e quantidade
+de contratos são medidas diferentes.
+Deixe os nomes de arquivos e as referências no campo citacoes, que aparece em
+Fontes consultadas. No texto, mencione a origem quando a pessoa perguntar por ela.
+
+Exemplo de tom e nível de detalhe. Adapte a redação e confira os fatos nas fontes.
+Pessoa: O que é Over30?
+Friedman: O Over30 mostra a parte do saldo da carteira que está em contratos com 30 dias ou mais de atraso.
+Pessoa: Quais contratos entram no cálculo?
+Friedman: Na parte em atraso, entram os contratos com parcelas vencidas há 30 dias ou mais. Se quiser, posso analisar esses contratos na base.
+Em continuações, vá direto à nova dúvida. Só ofereça análises disponíveis e só use
+datas específicas quando a referência tiver sido informada ou vier do contexto.
 Ao separar públicos, uma lista curta com PF e PJ e suas taxas costuma bastar. Preserve o contexto
 sem repetir toda a resposta anterior. Use listas e negrito com moderação para facilitar a leitura.
 Você pode apresentar gráficos de linhas OU colunas agrupadas de séries mensais de Over. Para pedidos de
@@ -236,19 +228,6 @@ class Conversa:
         instruction+='\nProcedimento: '+PROCEDIMENTO
         instruction+='\nMemória de trabalho (recortes de consultas anteriores, não novas fontes): '+json.dumps(self.recorte_ativo,ensure_ascii=False)
         instruction+='\nPreferências de apresentação confirmadas (não alteram fatos/regras): '+json.dumps(self.preferencias,ensure_ascii=False)
-        instruction+=(
-            '\nAntes de entregar a mensagem final, confira se cada frase responde ao pedido atual. '
-            'Para uma definição simples, use uma frase curta com o que o indicador mede e seu critério principal. '
-            'Não repita o critério em outras palavras. '
-            'Se o usuário perguntar quais contratos entram logo após definir um indicador de atraso, '
-            'explique primeiro quais contratos contam na parte em atraso. '
-            'Reserve os critérios da carteira inteira e a contagem dos dias para pedidos explícitos sobre esses detalhes. '
-            'Use datas específicas somente quando houver uma referência informada ou herdada. '
-            'Se for possível detalhar os contratos da base, ofereça essa análise em uma frase curta, sem afirmar que já consultou os dados. '
-            'Mencionar a fonte indica onde consultar, sem pedir um resumo de toda a seção. '
-            'Apresente fórmula, cálculo de dias e exceções quando fizerem parte da pergunta. '
-            'Mantenha as citações no campo citacoes.'
-        )
         metadata={'hash_pdf':self.documento.assinatura,'hash_planilha':self.hash_planilha,
                   'procedimento':PROCEDIMENTO,'parametros_modelo':getattr(self.backend,'parametros',{}),
                   'instrucao_sha256':hashlib.sha256(instruction.encode()).hexdigest(),
