@@ -59,9 +59,13 @@ class Groq:
             with urllib.request.build_opener(SemRedirecionamento()).open(request, timeout=timeout) as response:
                 raw = response.read(1_000_001)
         except urllib.error.HTTPError as exc:
+            LOGGER.warning('groq_reserva_falha http=%d', exc.code)
             codigo = 'cota_esgotada' if exc.code == 429 else 'modelo_indisponivel'
             raise ValueError(codigo + ': provedor de reserva indisponível') from None
-        except OSError:
+        except OSError as exc:
+            causa = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+            motivo = 'tempo_excedido' if isinstance(causa, TimeoutError) else 'falha_rede'
+            LOGGER.warning('groq_reserva_falha motivo=%s', motivo)
             raise ValueError('modelo_indisponivel: conexão com provedor de reserva falhou') from None
         try:
             if len(raw) > 1_000_000:
