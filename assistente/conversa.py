@@ -238,7 +238,13 @@ class Conversa:
         instruction+='\nPreferências de apresentação confirmadas (não alteram fatos/regras): '+json.dumps(self.preferencias,ensure_ascii=False)
         instruction+=(
             '\nAntes de entregar a mensagem final, confira se cada frase responde ao pedido atual. '
-            'Para uma definição simples, use uma ou duas frases e explique o significado na prática. '
+            'Para uma definição simples, use uma frase curta com o que o indicador mede e seu critério principal. '
+            'Não repita o critério em outras palavras. '
+            'Se o usuário perguntar quais contratos entram logo após definir um indicador de atraso, '
+            'explique primeiro quais contratos contam na parte em atraso. '
+            'Reserve os critérios da carteira inteira e a contagem dos dias para pedidos explícitos sobre esses detalhes. '
+            'Use datas específicas somente quando houver uma referência informada ou herdada. '
+            'Se for possível detalhar os contratos da base, ofereça essa análise em uma frase curta, sem afirmar que já consultou os dados. '
             'Mencionar a fonte indica onde consultar, sem pedir um resumo de toda a seção. '
             'Apresente fórmula, cálculo de dias e exceções quando fizerem parte da pergunta. '
             'Mantenha as citações no campo citacoes.'
