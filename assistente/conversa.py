@@ -27,6 +27,8 @@ Para uma definição simples, uma frase costuma bastar. Explique a fórmula, os 
 ou a contagem de dias quando a pessoa pedir esse detalhe. Em consultas de taxa,
 diga o percentual e o recorte. Preserve a unidade: saldo da carteira e quantidade
 de contratos são medidas diferentes.
+Over em reais é o saldo principal dos contratos na faixa de atraso pedida.
+Over em percentual é a participação desse saldo na carteira. Só explique a divisão se pedirem.
 Deixe os nomes de arquivos e as referências no campo citacoes, que aparece em
 Fontes consultadas. No texto, mencione a origem quando a pessoa perguntar por ela.
 
@@ -34,7 +36,9 @@ Exemplo de tom e nível de detalhe. Adapte a redação e confira os fatos nas fo
 Pessoa: O que é Over30?
 Friedman: O Over30 mostra a parte do saldo da carteira que está em contratos com 30 dias ou mais de atraso.
 Pessoa: Quais contratos entram no cálculo?
-Friedman: Na parte em atraso, entram os contratos com parcelas vencidas há 30 dias ou mais. Se quiser, posso analisar esses contratos na base.
+Friedman: Entram os contratos com pelo menos uma parcela atrasada há 30 dias ou mais.
+
+Se quiser, posso analisar o saldo desses contratos. Qual mês você quer consultar?
 Em continuações, vá direto à nova dúvida. Só ofereça análises disponíveis e só use
 datas específicas quando a referência tiver sido informada ou vier do contexto.
 Ao separar públicos, uma lista curta com PF e PJ e suas taxas costuma bastar. Preserve o contexto
@@ -108,6 +112,41 @@ As citações devem ser os evidencia_id recebidos, sem criar identificadores ou 
 exigem evidências com status ok. Se não tiver evidência pertinente, use sem_evidencia; se faltar recorte,
 use esclarecimento. Não retorne raciocínio privado. Não repita ferramentas desnecessariamente.
 '''
+
+def foco_over(pergunta,historico):
+    """Restringe a leitura só em perguntas conceituais simples, sem recortes."""
+    def normalizar(texto):
+        return ' '.join(texto.lower().strip(' ?!.').split())
+
+    def indicador(texto):
+        match=re.fullmatch(
+            r'(?:o que (?:é|e|significa)|como (?:o pdf )?define|qual (?:é )?a definição de)'
+            r' (?:o )?over\s*([1-9]\d{0,2})',normalizar(texto))
+        return int(match[1]) if match else None
+
+    dias=indicador(pergunta)
+    if dias:
+        return dias,'definicao'
+    if re.fullmatch(r'quais contratos entram(?: (?:no cálculo|no calculo|nessa conta))?',normalizar(pergunta)):
+        for msg in reversed(historico):
+            if msg['role']=='user' and any('text' in p for p in msg['parts']):
+                dias=indicador(''.join(p.get('text','') for p in msg['parts']))
+                return (dias,'contratos') if dias else None
+    return None
+
+
+def evidencia_para_modelo(resultado,foco):
+    if not foco or resultado.get('status')!='ok':
+        return resultado
+    dias,tipo=foco
+    for trecho in resultado.get('trechos',[]):
+        texto=trecho.get('texto','')
+        if ('dias_atraso >= N' in texto and 'saldo principal integral' in texto
+                and 'atraso maior ou igual a N' in texto):
+            return {'status':'ok','trecho_id':trecho['id'],'indicador':f'Over{dias}','dias_minimos_de_atraso':dias,
+                    'medida':'saldo dos contratos' if tipo=='definicao' else 'contratos com parcelas em atraso'}
+    return resultado
+
 
 def montantes_conferidos(texto,evidencias):
     pattern=r'R\$\s*([+-]?\d(?:[\d.,]*\d)?)'
@@ -223,11 +262,21 @@ class Conversa:
         with Carteira(self.planilha) as source: return source.consultar(args['ferramenta'],**args['filtros'])
 
     def perguntar(self,pergunta):
+        foco=foco_over(pergunta,self.historico) if isinstance(pergunta,str) and len(pergunta)<=2000 else None
         execution={'trace_id':secrets.token_hex(16),'chamadas_modelo':0,'ferramentas':0,'passos':[],'modelos':[]}
         instruction=INSTRUCAO+'\nCatálogo das fontes disponíveis: '+json.dumps(self.catalogo,ensure_ascii=False)
         instruction+='\nProcedimento: '+PROCEDIMENTO
         instruction+='\nMemória de trabalho (recortes de consultas anteriores, não novas fontes): '+json.dumps(self.recorte_ativo,ensure_ascii=False)
         instruction+='\nPreferências de apresentação confirmadas (não alteram fatos/regras): '+json.dumps(self.preferencias,ensure_ascii=False)
+        if foco:
+            dias,tipo=foco
+            instruction+=f'\nDúvida atual sobre Over{dias}. Consulte buscar_regras para esse indicador. '
+            instruction+='Ao receber dias_minimos_de_atraso, já tem a regra completa para esta dúvida. Responda imediatamente. '
+            instruction+=('Defina em uma única frase curta quanto ao saldo e aos dias de atraso.'
+                          if tipo=='definicao' else
+                          'Diga quais contratos estão em atraso nesse grupo, usando o número de dias. '
+                          'Em outro parágrafo, ofereça analisar o saldo desses contratos e pergunte de qual mês.')
+            instruction+=' Sem fórmula, critérios internos ou menção ao arquivo. Use citacoes.'
         metadata={'hash_pdf':self.documento.assinatura,'hash_planilha':self.hash_planilha,
                   'procedimento':PROCEDIMENTO,'parametros_modelo':getattr(self.backend,'parametros',{}),
                   'instrucao_sha256':hashlib.sha256(instruction.encode()).hexdigest(),
@@ -247,6 +296,7 @@ class Conversa:
             selected=contexto_recente(previous)
             contents=selected+[{'role':'user','parts':[{'text':pergunta}]}]
             evidence=copy.deepcopy(self.evidencias);current=[]
+            regra_encontrada=False
             for tentativa in range(4):
                 restante=self.prazo_segundos-(time.perf_counter()-start)
                 if restante<=0: return result('limite_tempo')
@@ -276,7 +326,8 @@ class Conversa:
                 execution['chamadas_modelo']+=1
                 model_start=time.perf_counter()
                 kwargs={'timeout':min(20,restante)} if isinstance(self.backend,Gemini) else {}
-                if isinstance(self.backend,Gemini) and tentativa==3 and any(evidence[i]['resultado']['status']=='ok' for i in current):
+                if isinstance(self.backend,Gemini) and (regra_encontrada or (
+                        tentativa==3 and any(evidence[i]['resultado']['status']=='ok' for i in current))):
                     # Preserve o orçamento: a última chamada deve sintetizar as
                     # evidências já recebidas, em vez de abrir outra consulta.
                     kwargs['finalizar']=True
@@ -313,6 +364,9 @@ class Conversa:
                                 'filtros_por_ferramenta':{name:sorted(keys) for name,keys in FILTROS.items()}})
                     responses=[]
                     for call,invalid in zip(calls,validation):
+                        if foco and invalid is None and call['name']=='buscar_regras':
+                            # A regra é geral. O PDF não enumera todos os cortes, como Over60.
+                            call={**call,'args':{'pergunta':f'indicadores Over dias_atraso Over{foco[0]}','limite':1}}
                         execution['ferramentas']+=1
                         tool_start=time.perf_counter()
                         eid=f'T{self.turnos+1}E{execution["ferramentas"]}'
@@ -333,7 +387,10 @@ class Conversa:
                             output={'status':'limite_resultado','erro':'Restrinja os filtros; nenhum resultado parcial enviado.'}
                         evidence[eid]={'ferramenta':call['name'],'argumentos':copy.deepcopy(call.get('args',{})),'resultado':output}
                         current.append(eid)
-                        response={'name':call['name'],'response':{'evidencia_id':eid,'resultado':output}}
+                        leitura=evidencia_para_modelo(output,foco) if call['name']=='buscar_regras' else output
+                        if leitura is not output:
+                            regra_encontrada=True
+                        response={'name':call['name'],'response':{'evidencia_id':eid,'resultado':leitura}}
                         if 'id' in call: response['id']=call['id']
                         responses.append({'functionResponse':response})
                     contents.append({'role':'user','parts':responses})
