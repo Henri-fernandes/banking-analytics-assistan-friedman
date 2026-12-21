@@ -13,7 +13,7 @@ from fontes.carteira import Carteira
 from fontes.documentos import Documento
 from fontes.embeddings import assinatura
 from assistente.gemini import Gemini
-from assistente.graficos import grafico_over,comparar_publicos
+from assistente.graficos import grafico_over,comparar_publicos,destaques_mensais
 from assistente.observabilidade import ObservadorLocal
 from assistente.guardrails import associacoes_conferidas,percentuais
 from assistente.ferramentas import FERRAMENTAS,FILTROS,DECLARACOES,validar_chamada
@@ -51,6 +51,10 @@ Uma consulta anterior em maio seguida de "de janeiro até esse mês" termina em 
 mês do catálogo. Só use a última referência se o usuário pedir até o último mês disponível ou todos
 os meses da base. Um pedido explícito de intervalo e indicadores substitui o contexto anterior.
 O backend calcula todos os pontos. Não alegue incapacidade de gerar gráficos dos Overs disponíveis.
+Comparar meses é uma evolução temporal. Sem público pedido ou herdado, faça uma única consulta
+serie_over SEM publico (carteira consolidada). Use limiares, sempre uma lista, mesmo para um indicador.
+Se a pessoa aceitar comparar PF e PJ nos meses destacados, use exatamente o intervalo mencionado
+na última resposta e consulte ambos separadamente, mantendo indicador e filial.
 Para exibir um gráfico, acrescente ao JSON final "grafico":{"evidencia_id":"T1E1","tipo":"colunas"},
 usando tipo EXATAMENTE "linhas" ou "colunas", conforme o usuário pediu. Preserve o tipo já pedido ao
 continuar a conversa, até o usuário solicitar outro. O texto e o tipo enviado devem concordar.
@@ -297,6 +301,7 @@ class Conversa:
             contents=selected+[{'role':'user','parts':[{'text':pergunta}]}]
             evidence=copy.deepcopy(self.evidencias);current=[]
             regra_encontrada=False
+            orientar_destaques=True
             for tentativa in range(4):
                 restante=self.prazo_segundos-(time.perf_counter()-start)
                 if restante<=0: return result('limite_tempo')
@@ -390,10 +395,25 @@ class Conversa:
                         leitura=evidencia_para_modelo(output,foco) if call['name']=='buscar_regras' else output
                         if leitura is not output:
                             regra_encontrada=True
+                        if (output['status']=='ok' and call['name']=='consultar_carteira'
+                                and call['args'].get('ferramenta')=='serie_over'):
+                            destaques=destaques_mensais(output['linhas'])
+                            enriquecido={**output,'destaques_mensais':destaques}
+                            if destaques and len(json.dumps(enriquecido,ensure_ascii=False))<=12_000:
+                                leitura=enriquecido
                         response={'name':call['name'],'response':{'evidencia_id':eid,'resultado':leitura}}
                         if 'id' in call: response['id']=call['id']
                         responses.append({'functionResponse':response})
                     contents.append({'role':'user','parts':responses})
+                    if orientar_destaques and any('destaques_mensais' in p['functionResponse']['response']['resultado'] for p in responses):
+                        orientar_destaques=False
+                        instruction+='''\nNa mensagem do gráfico, comente o destaque mensal da série citada em vez de anunciar o gráfico.
+Use até duas frases. Diga de quanto para quanto passou o indicador, os meses e a diferença em pontos
+percentuais (variacao_pp). O destaque é a maior mudança em valor absoluto. Respeite empates e estabilidade.
+Só descreva desaceleração se houver ritmo_desde_entao. Não atribua causas. Para uma mudança na carteira
+consolidada, termine oferecendo comparar PF e PJ nos dois meses destacados. Se já houver recorte por
+público, identifique-o e dispense a oferta. Respeite pedidos de apenas gráfico, sem comentário.'''
+                        metadata['instrucao_com_destaques_sha256']=hashlib.sha256(instruction.encode()).hexdigest()
                     continue
                 text=''.join(p.get('text','') for p in message['parts'] if not p.get('thought'))
                 fenced=re.fullmatch(r'```(?:json)?\s*(.*?)\s*```',text.strip(),flags=re.S)

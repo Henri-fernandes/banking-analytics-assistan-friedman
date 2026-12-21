@@ -1,5 +1,39 @@
 """Projeção visual calculada exclusivamente a partir de uma consulta de série."""
-from decimal import Decimal
+from datetime import date
+from decimal import Decimal, ROUND_HALF_UP
+
+
+def destaques_mensais(linhas):
+    """Maior movimento por indicador, na precisão das taxas exibidas."""
+    grupos={}
+    for linha in linhas:
+        valor=linha['taxa_percentual']
+        taxa=None if valor is None else Decimal(valor).quantize(Decimal('0.01'),rounding=ROUND_HALF_UP)
+        grupos.setdefault(linha['limiar'],[]).append((date.fromisoformat(linha['referencia']),taxa))
+
+    destaques=[]
+    for limiar,pontos in grupos.items():
+        pontos.sort()
+        if len(pontos)<2 or any(taxa is None for _,taxa in pontos):
+            continue
+        meses=[d.year*12+d.month for d,_ in pontos]
+        if any(b-a!=1 for a,b in zip(meses,meses[1:])):
+            continue
+        variacoes=[b-a for (_,a),(_,b) in zip(pontos,pontos[1:])]
+        pico=max(map(abs,variacoes))
+        if not pico:
+            destaques.append({'limiar':limiar,'estavel_na_precisao_exibida':True})
+            continue
+        indices=[i for i,v in enumerate(variacoes) if abs(v)==pico]
+        i=indices[-1]
+        item={'limiar':limiar,'de':pontos[i][0].isoformat(),'ate':pontos[i+1][0].isoformat(),
+              'variacao_pp':str(variacoes[i]),'empate':len(indices)>1}
+        posteriores=variacoes[i+1:]
+        if (len(posteriores)>=2 and all(v*variacoes[i]>0 for v in posteriores)
+                and all(abs(b)<abs(a) for a,b in zip(variacoes[i:],posteriores))):
+            item['ritmo_desde_entao']='altas cada vez menores' if variacoes[i]>0 else 'quedas cada vez menores'
+        destaques.append(item)
+    return destaques
 
 def grafico_over(evidence,tipo=None):
     if tipo is not None and tipo not in ('linhas','colunas'):
