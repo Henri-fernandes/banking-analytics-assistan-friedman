@@ -6,6 +6,7 @@ import urllib.error
 import urllib.request
 
 from assistente.gemini import Gemini, SemRedirecionamento
+from assistente.limites import verificar_cota, erro_http
 
 
 MODELO = 'openai/gpt-oss-20b'
@@ -48,6 +49,7 @@ class Groq:
         self.modelo_efetivo = MODELO
 
     def gerar(self, contents, declaracoes, instrucao, timeout, finalizar=False):
+        identificador = verificar_cota('groq', self.chave)
         payload = {'model': MODELO, 'messages': mensagens_groq(contents, instrucao),
                    'temperature': 0, 'max_completion_tokens': 2048}
         if not finalizar:
@@ -60,13 +62,15 @@ class Groq:
                 raw = response.read(1_000_001)
         except urllib.error.HTTPError as exc:
             LOGGER.warning('groq_reserva_falha http=%d', exc.code)
-            codigo = 'cota_esgotada' if exc.code == 429 else 'modelo_indisponivel'
+            codigo = erro_http(identificador, exc)
+            exc.close()
             raise ValueError(codigo + ': provedor de reserva indisponível') from None
         except OSError as exc:
             causa = exc.reason if isinstance(exc, urllib.error.URLError) else exc
             motivo = 'tempo_excedido' if isinstance(causa, TimeoutError) else 'falha_rede'
             LOGGER.warning('groq_reserva_falha motivo=%s', motivo)
-            raise ValueError('modelo_indisponivel: conexão com provedor de reserva falhou') from None
+            raise ValueError('tempo_modelo_excedido: tempo excedido' if motivo=='tempo_excedido'
+                             else 'falha_rede: erro de conexão') from None
         try:
             if len(raw) > 1_000_000:
                 raise ValueError()
@@ -105,7 +109,7 @@ class GeminiComReserva(Gemini):
             return super().gerar(contents, declaracoes, instrucao, timeout=min(timeout, 12), finalizar=finalizar)
         except ValueError as exc:
             restante = timeout - (time.monotonic() - inicio)
-            if not str(exc).startswith('modelo_indisponivel:') or restante <= 0.5:
+            if not str(exc).startswith(('modelo_indisponivel:', 'tempo_modelo_excedido:', 'falha_rede:')) or restante <= 0.5:
                 raise
         self.modelo_efetivo = self.reserva.modelo_efetivo
         resposta = self.reserva.gerar(contents, declaracoes, instrucao, restante, finalizar=finalizar)

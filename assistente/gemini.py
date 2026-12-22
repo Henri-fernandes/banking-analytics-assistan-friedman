@@ -9,6 +9,7 @@ import math
 import time
 import urllib.error
 import urllib.request
+from assistente.limites import verificar_cota, erro_http
 
 ROOT=Path(__file__).resolve().parents[1]
 CONFIG=ROOT/'.env'
@@ -64,6 +65,7 @@ class Gemini:
         self.chave=chave;self.uso={};self.modelo_efetivo=MODELO
 
     def gerar(self,contents,declaracoes,instrucao,timeout=20,finalizar=False):
+        identificador=verificar_cota('gemini',self.chave)
         payload={'systemInstruction':{'parts':[{'text':instrucao}]},'contents':contents,
                  'tools':[{'functionDeclarations':declaracoes}],
                  'generationConfig':{**self.parametros,'responseMimeType':'application/json','responseSchema':SCHEMA_RESPOSTA}}
@@ -94,14 +96,16 @@ class Gemini:
         except urllib.error.HTTPError as exc:
             LOGGER.warning('gemini_falha http=%d tentativas=%d duracao_ms=%d',
                            exc.code,tentativas,int((time.monotonic()-inicio)*1000))
-            status={400:'requisicao_modelo_invalida',401:'credencial_invalida',403:'acesso_modelo_negado',429:'cota_esgotada'}.get(exc.code,'modelo_indisponivel')
+            status=erro_http(identificador,exc)
+            exc.close()
             raise ValueError(status+': chamada interrompida') from None
         except (urllib.error.URLError,TimeoutError,socket.timeout,OSError) as exc:
             causa=exc.reason if isinstance(exc,urllib.error.URLError) else exc
             motivo='tempo_excedido' if isinstance(causa,TimeoutError) else 'falha_rede'
             LOGGER.warning('gemini_falha motivo=%s tentativas=%d duracao_ms=%d',
                            motivo,tentativas,int((time.monotonic()-inicio)*1000))
-            raise ValueError('modelo_indisponivel: falha de rede ou tempo excedido') from None
+            raise ValueError('tempo_modelo_excedido: tempo excedido' if motivo=='tempo_excedido'
+                             else 'falha_rede: erro de conexão') from None
         try:
             if len(raw)>1_000_000: raise ValueError('Resposta excessiva')
             result=json.loads(raw)

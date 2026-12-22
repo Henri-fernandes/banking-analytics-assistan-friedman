@@ -13,7 +13,8 @@ from fontes.carteira import Carteira
 from fontes.documentos import Documento
 from fontes.embeddings import assinatura
 from assistente.gemini import Gemini
-from assistente.graficos import grafico_over,comparar_publicos,destaques_mensais
+from assistente.graficos import grafico_over,comparar_publicos
+from assistente.analise import conferir_analise,evolucao,resumo_over
 from assistente.observabilidade import ObservadorLocal
 from assistente.guardrails import associacoes_conferidas,percentuais
 from assistente.ferramentas import FERRAMENTAS,FILTROS,DECLARACOES,validar_chamada
@@ -51,6 +52,12 @@ Uma consulta anterior em maio seguida de "de janeiro até esse mês" termina em 
 mês do catálogo. Só use a última referência se o usuário pedir até o último mês disponível ou todos
 os meses da base. Um pedido explícito de intervalo e indicadores substitui o contexto anterior.
 O backend calcula todos os pontos. Não alegue incapacidade de gerar gráficos dos Overs disponíveis.
+Para saldo e quantidade em atraso juntos, consulte over. Use resumo_over em reais e contratos_over,
+distinto do total de contratos. Para variação relativa consulte serie_over entre os dois meses.
+Para saber quanto PF e PJ contribuíram para uma mudança, consulte contribuicao_over com inicio e fim
+nos dois fechamentos em discussão e limiar. Se houver dúvida sobre os meses, peça confirmação.
+contribuicao_pp inclui a mudança de composição. Não confunda com as taxas internas de PF e PJ.
+Não conclua migração de contratos ou causa econômica a partir de taxas agregadas.
 Comparar meses é uma evolução temporal. Sem público pedido ou herdado, faça uma única consulta
 serie_over SEM publico (carteira consolidada). Use limiares, sempre uma lista, mesmo para um indicador.
 Se a pessoa aceitar comparar PF e PJ nos meses destacados, use exatamente o intervalo mencionado
@@ -397,10 +404,12 @@ class Conversa:
                             regra_encontrada=True
                         if (output['status']=='ok' and call['name']=='consultar_carteira'
                                 and call['args'].get('ferramenta')=='serie_over'):
-                            destaques=destaques_mensais(output['linhas'])
+                            destaques=evolucao(output['linhas'])
                             enriquecido={**output,'destaques_mensais':destaques}
                             if destaques and len(json.dumps(enriquecido,ensure_ascii=False))<=12_000:
                                 leitura=enriquecido
+                        if output['status']=='ok' and call['args'].get('ferramenta')=='over':
+                            leitura={**output,'resumo_over':resumo_over(output['linhas'][0])}
                         response={'name':call['name'],'response':{'evidencia_id':eid,'resultado':leitura}}
                         if 'id' in call: response['id']=call['id']
                         responses.append({'functionResponse':response})
@@ -410,7 +419,7 @@ class Conversa:
                         instruction+='''\nNa mensagem do gráfico, comente o destaque mensal da série citada em vez de anunciar o gráfico.
 Use até duas frases. Diga de quanto para quanto passou o indicador, os meses e a diferença em pontos
 percentuais (variacao_pp). O destaque é a maior mudança em valor absoluto. Respeite empates e estabilidade.
-Só descreva desaceleração se houver ritmo_desde_entao. Não atribua causas. Para uma mudança na carteira
+O ritmo posterior começa após ritmo_apos, nunca em primeira_alta. Não atribua causas. Para uma mudança na carteira
 consolidada, termine oferecendo comparar PF e PJ nos dois meses destacados. Se já houver recorte por
 público, identifique-o e dispense a oferta. Respeite pedidos de apenas gráfico, sem comentário.'''
                         metadata['instrucao_com_destaques_sha256']=hashlib.sha256(instruction.encode()).hexdigest()
@@ -429,6 +438,16 @@ público, identifique-o e dispense a oferta. Respeite pedidos de apenas gráfico
                     raise ValueError('resposta_modelo_invalida: mensagem sem conteúdo para o usuário')
                 if any(i not in evidence for i in ids) or (answer['tipo']=='resposta' and (not ids or any(evidence[i]['resultado']['status']!='ok' for i in ids))):
                     return result('resposta_nao_fundamentada',erro='Resposta bloqueada: citações ausentes, desconhecidas ou inválidas.')
+                negativa_com_dados=(answer['tipo']=='sem_evidencia' and len(ids)==1 and ids==current
+                                    and evidence[ids[0]]['resultado']['status']=='ok'
+                                    and evidence[ids[0]]['argumentos'].get('ferramenta') in ('over','contribuicao_over'))
+                if answer['tipo']=='resposta' or negativa_com_dados:
+                    revisada=conferir_analise(pergunta,answer['mensagem'],[evidence[i] for i in dict.fromkeys(ids)])
+                    if revisada!=answer['mensagem']:
+                        answer['tipo']='resposta'
+                        answer['mensagem']=revisada
+                        contents[-1]={'role':'model','parts':[{'text':json.dumps(answer,ensure_ascii=False)}]}
+                        execution['analise_conferida']=True
                 if not associacoes_conferidas(answer['mensagem'],[evidence[i] for i in ids],answer['tipo']):
                     return result('resposta_nao_fundamentada',erro='Não foi possível conferir as associações entre valores e recortes da resposta.')
                 if answer['tipo']=='resposta' and not montantes_conferidos(answer['mensagem'],[evidence[i] for i in ids]):

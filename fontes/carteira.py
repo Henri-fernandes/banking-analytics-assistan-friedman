@@ -143,6 +143,8 @@ class Carteira:
         def finish(status): result['status']=status;return result
         p={};where='referencia=:referencia AND (:publico IS NULL OR publico=:publico) AND (:filial IS NULL OR filial_id=:filial)'
         try:
+            if ferramenta=='contribuicao_over':
+                return self._contribuicao_over(result)
             if ferramenta not in ('saldo','over','serie_over','contratos','renegociacoes','concessoes','propostas','safras'): return result
             allowed={'inicio','fim','publico','filial','limiares'} if ferramenta=='serie_over' else {'referencia','publico','filial','limiar'} if ferramenta in ('saldo','over') else {'referencia','ids'} if ferramenta=='contratos' else {'inicio','fim'} if ferramenta in ('renegociacoes','concessoes') else {'situacao'} if ferramenta=='propostas' else {'safras','mob','limiar'}
             if set(filtros)-allowed: return result
@@ -173,6 +175,7 @@ class Carteira:
                 values=','.join(f'(:lim{i})' for i in range(len(limits)))
                 sql=f'''WITH limiares(limiar) AS (VALUES {values})
 SELECT referencia,limiar,COUNT(CASE WHEN saldo_principal_centavos>0 THEN 1 END) AS contratos_elegiveis,
+COUNT(CASE WHEN saldo_principal_centavos>0 AND dias_atraso>=limiar THEN 1 END) AS contratos_over,
 SUM(saldo_principal_centavos) AS denominador_centavos,
 SUM(CASE WHEN dias_atraso>=limiar THEN saldo_principal_centavos ELSE 0 END) AS numerador_centavos
 FROM posicoes CROSS JOIN limiares WHERE referencia BETWEEN :inicio AND :fim
@@ -181,7 +184,11 @@ GROUP BY referencia,limiar ORDER BY referencia,limiar'''
             elif ferramenta=='saldo':
                 sql=f'SELECT SUM(saldo_principal_centavos) AS saldo_principal_centavos, SUM(juros_vencidos_pendentes_centavos) AS juros_vencidos_pendentes_centavos, SUM(saldo_devedor_centavos) AS saldo_devedor_centavos FROM posicoes WHERE {where}'
             elif ferramenta=='over':
-                sql=f'SELECT COUNT(*) AS contratos_elegiveis, SUM(saldo_principal_centavos) AS denominador_centavos, SUM(CASE WHEN dias_atraso >= :limiar THEN saldo_principal_centavos ELSE 0 END) AS numerador_centavos FROM posicoes WHERE {where} AND saldo_principal_centavos>0'
+                sql=f'''SELECT COUNT(*) AS contratos_elegiveis,
+COUNT(CASE WHEN dias_atraso >= :limiar THEN 1 END) AS contratos_over,
+SUM(saldo_principal_centavos) AS denominador_centavos,
+SUM(CASE WHEN dias_atraso >= :limiar THEN saldo_principal_centavos ELSE 0 END) AS numerador_centavos
+FROM posicoes WHERE {where} AND saldo_principal_centavos>0'''
             elif ferramenta=='contratos':
                 ids=filtros.get('ids')
                 if not isinstance(ids,list) or not ids or len(ids)>500 or any(not isinstance(i,str) or i not in self.ids for i in ids): return result
@@ -221,3 +228,38 @@ GROUP BY referencia,limiar ORDER BY referencia,limiar'''
             result['linhas']=rows;return finish('ok')
         except (ValueError,TypeError,OverflowError): return result
         except sqlite3.Error: return finish('erro_consulta')
+
+    def _contribuicao_over(self,result):
+        """Diferença das parcelas de PF e PJ na taxa total, incluindo mudança de composição."""
+        filtros=result['filtros']
+        if set(filtros)-{'inicio','fim','limiar','filial'}:
+            return result
+        inicio,fim=iso(filtros.get('inicio')),iso(filtros.get('fim'))
+        if inicio>=fim:
+            return result
+        cortes=[]
+        for ref in (inicio,fim):
+            corte={}
+            for publico in (None,'PF','PJ'):
+                args={'referencia':ref,'limiar':filtros.get('limiar'),'filial':filtros.get('filial'),'publico':publico}
+                consulta=self.consultar('over',**args)
+                if consulta['status']=='sem_populacao' and publico:
+                    corte[publico]={'numerador_centavos':0,'denominador_centavos':0}
+                elif consulta['status']!='ok':
+                    return {**result,'status':consulta['status']}
+                else:
+                    corte[publico]=consulta['linhas'][0]
+            for campo in ('numerador_centavos','denominador_centavos'):
+                if corte['PF'][campo]+corte['PJ'][campo]!=corte[None][campo]:
+                    return {**result,'status':'fonte_invalida'}
+            cortes.append(corte)
+        linhas=[]
+        for publico in ('PF','PJ','total'):
+            chave=None if publico=='total' else publico
+            a,b=[c[chave]['numerador_centavos'] for c in cortes]
+            da,db=[c[None]['denominador_centavos'] for c in cortes]
+            pp=Decimal(100*(b*da-a*db))/Decimal(da*db)
+            linhas.append({'publico':publico,'over_inicio_centavos':a,'over_fim_centavos':b,
+                           'carteira_inicio_centavos':da,'carteira_fim_centavos':db,
+                           'variacao_saldo_centavos':b-a,'contribuicao_pp':str(pp)})
+        return {**result,'status':'ok','linhas':linhas}

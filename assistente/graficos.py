@@ -4,11 +4,11 @@ from decimal import Decimal, ROUND_HALF_UP
 
 
 def destaques_mensais(linhas):
-    """Maior movimento por indicador, na precisão das taxas exibidas."""
+    """Maior movimento por indicador, arredondado apenas após a subtração."""
     grupos={}
     for linha in linhas:
         valor=linha['taxa_percentual']
-        taxa=None if valor is None else Decimal(valor).quantize(Decimal('0.01'),rounding=ROUND_HALF_UP)
+        taxa=None if valor is None else Decimal(valor)
         grupos.setdefault(linha['limiar'],[]).append((date.fromisoformat(linha['referencia']),taxa))
 
     destaques=[]
@@ -21,13 +21,13 @@ def destaques_mensais(linhas):
             continue
         variacoes=[b-a for (_,a),(_,b) in zip(pontos,pontos[1:])]
         pico=max(map(abs,variacoes))
-        if not pico:
+        if not pico.quantize(Decimal('0.01'),rounding=ROUND_HALF_UP):
             destaques.append({'limiar':limiar,'estavel_na_precisao_exibida':True})
             continue
         indices=[i for i,v in enumerate(variacoes) if abs(v)==pico]
         i=indices[-1]
         item={'limiar':limiar,'de':pontos[i][0].isoformat(),'ate':pontos[i+1][0].isoformat(),
-              'variacao_pp':str(variacoes[i]),'empate':len(indices)>1}
+              'variacao_pp':str(variacoes[i].quantize(Decimal('0.01'),rounding=ROUND_HALF_UP)),'empate':len(indices)>1}
         posteriores=variacoes[i+1:]
         if (len(posteriores)>=2 and all(v*variacoes[i]>0 for v in posteriores)
                 and all(abs(b)<abs(a) for a,b in zip(variacoes[i:],posteriores))):

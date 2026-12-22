@@ -21,7 +21,7 @@ def criar_mcp(pdf=ROOT/'output/pdf/regras_credito_v1.pdf',planilha=ROOT/'outputs
         return executar_leitura({'name':'buscar_regras','args':{'pergunta':pergunta,'limite':limite}},pdf,planilha)
 
     @server.tool(annotations=annotations)
-    def consultar_carteira(ferramenta:Literal['saldo','over','serie_over','contratos','renegociacoes','concessoes','propostas','safras'],filtros:dict)->dict:
+    def consultar_carteira(ferramenta:Literal['saldo','over','serie_over','contribuicao_over','contratos','renegociacoes','concessoes','propostas','safras'],filtros:dict)->dict:
         """Consulta fixa somente leitura, valores em centavos; não aceita SQL ou caminhos."""
         return executar_leitura({'name':'consultar_carteira','args':{'ferramenta':ferramenta,'filtros':filtros}},pdf,planilha)
 
