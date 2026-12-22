@@ -67,13 +67,21 @@ function mostrar(papel,texto,grafico,graficos,fontes){
   if(papel==='assistente'&&Array.isArray(fontes)&&fontes.length){
     const details=document.createElement('details');details.className='fontes-resposta';
     const summary=document.createElement('summary');summary.textContent='Fontes consultadas';details.append(summary);
+    const exibidas=new Set();
     for(const fonte of fontes){
       if(!fonte||typeof fonte.fonte!=='string')continue;
       const item=document.createElement('p');
       item.textContent=fonte.fonte+(fonte.secao?' · '+fonte.secao:'')+
         (Array.isArray(fonte.paginas)?' · páginas '+fonte.paginas.join(', '):'')+
         (fonte.recorte?.referencia?' · '+fonte.recorte.referencia:'')+
-        (fonte.recorte?.publico?' · '+fonte.recorte.publico:'');
+        (fonte.recorte?.inicio&&fonte.recorte?.fim?' · '+fonte.recorte.inicio+' a '+fonte.recorte.fim:'')+
+        (fonte.recorte?.publico?' · '+fonte.recorte.publico:'')+
+        (fonte.recorte?.filial?' · '+fonte.recorte.filial:'')+
+        (fonte.recorte?.limiar?' · Over'+fonte.recorte.limiar:'')+
+        (Array.isArray(fonte.recorte?.limiares)?' · '+fonte.recorte.limiares.map(n=>'Over'+n).join(', '):'');
+      const chave=JSON.stringify([item.textContent,fonte.versao_fonte,fonte.indicador,fonte.recorte]);
+      if(exibidas.has(chave))continue;
+      exibidas.add(chave);
       details.append(item);
     }
     article.append(details);

@@ -39,7 +39,7 @@ ERROS={
     'falha_rede':'A conexão com o modelo foi interrompida. Sua pergunta foi preservada.',
     'requisicao_modelo_invalida':'O modelo recusou a consulta. Tente reformular a pergunta.',
     'credencial_invalida':'Não foi possível autenticar a conexão com o assistente.',
-    'acesso_modelo_negado':'A conta não tem acesso ao modelo configurado.',
+    'acesso_modelo_negado':'O provedor recusou o acesso ao modelo. Sua pergunta ficou salva no campo.',
     'fonte_alterada':'Os arquivos da base mudaram. Inicie uma nova conversa.',
     'limite_sessao':'Esta conversa atingiu o limite de mensagens. Inicie uma nova conversa.',
     'limite_contexto':'A conversa ficou extensa. Inicie uma nova conversa com um recorte mais específico.',
@@ -66,6 +66,15 @@ class Handler(BaseHTTPRequestHandler):
             for key in ('chamadas_modelo','ferramentas'):
                 value=execution.get(key)
                 if type(value) is int and 0<=value<=100: entry[key]=value
+            if code=='acesso_modelo_negado':
+                modelos=execution.get('modelos')
+                if isinstance(modelos,list) and modelos and isinstance(modelos[-1],dict):
+                    from assistente.groq import MODELO as reserva
+                    modelo=modelos[-1].get('modelo')
+                    if modelo==reserva:
+                        entry['provedor']='groq'
+                    elif isinstance(modelo,str) and modelo.startswith('gemini-'):
+                        entry['provedor']='gemini'
             duration=execution.get('duracao_segundos')
             if type(duration) in (int,float) and 0<=duration<=3600: entry['duracao_segundos']=round(duration,3)
         logging.getLogger(__name__).warning(json.dumps(entry,ensure_ascii=False))

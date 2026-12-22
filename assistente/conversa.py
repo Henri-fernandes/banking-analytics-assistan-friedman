@@ -15,6 +15,8 @@ from fontes.embeddings import assinatura
 from assistente.gemini import Gemini
 from assistente.graficos import grafico_over,comparar_publicos
 from assistente.analise import (conferir_analise, continuar_contribuicao, evolucao,
+                                continuacao_analitica, impacto_contribuicao, pontos_atencao,
+                                sintese_publicos, mes, numero,
                                 pedido_executivo, pedido_saldos, resumo_contribuicao, resumo_over)
 from assistente.observabilidade import ObservadorLocal
 from assistente.guardrails import associacoes_conferidas,percentuais
@@ -194,6 +196,37 @@ def taxa_isolada_conferida(texto,evidencias):
         if coincide==negado: return False
     return True
 
+def resposta_calculada(tipo, ids, evidencias):
+    fontes=[evidencias[i] for i in ids]
+    if any(e['resultado']['status']!='ok' for e in fontes):
+        return None
+    dados=fontes[0]['resultado']
+    resposta={'tipo':'resposta','citacoes':list(ids)}
+    if tipo=='contribuicao':
+        texto=resumo_contribuicao(dados,True)
+    elif tipo=='impacto':
+        texto=impacto_contribuicao(dados)
+    elif tipo=='pontos':
+        texto=pontos_atencao(dados['linhas'])
+    elif tipo in ('executivo','prioridade'):
+        texto=sintese_publicos(fontes, apenas_prioridade=tipo=='prioridade')
+    elif tipo in ('inicio','grafico'):
+        destaques=evolucao(dados['linhas'])
+        if not destaques or not destaques[0].get('primeira_alta'):
+            return None
+        d=destaques[0]
+        texto=f"A primeira alta do Over{d['limiar']} foi em {mes(d['primeira_alta'])}."
+        if not d.get('empate') and Decimal(d.get('variacao_pp',0))>0:
+            texto+=f" O maior aumento foi de {mes(d['de'],d['ate'])} a {mes(d['ate'])}, com {numero(d['variacao_pp'])} p.p."
+        if d.get('ritmo_apos'):
+            texto+=f" Depois de {mes(d['ritmo_apos'],d['ate'])}, as altas foram menores."
+        if tipo=='grafico':
+            resposta['grafico']={'evidencia_id':ids[0]}
+    else:
+        return None
+    return {**resposta,'mensagem':texto} if texto else None
+
+
 class Conversa:
     def __init__(self,backend=None,pdf=ROOT/'output/pdf/regras_credito_v1.pdf',planilha=ROOT/'outputs/base-inicial/base_credito_v1.xlsx',observador=None,recuperador=None,metodo_busca='textual',preferencias=None,prazo_segundos=60,orcamento_tokens=12000,qdrant_local=False,rerank=False):
         if type(prazo_segundos) not in (int,float) or not 1<=prazo_segundos<=120 or type(orcamento_tokens) is not int or not 1<=orcamento_tokens<=12000:
@@ -314,17 +347,23 @@ class Conversa:
             regra_encontrada=False
             orientar_destaques=not analitica
             repetir=continuar_contribuicao(pergunta,self.recorte_ativo)
-            if repetir:
-                # O recorte de carteira sobrevive a uma pergunta documental. Não retomar
-                # automaticamente a contribuição se o último turno já mudou de assunto.
-                ultima=''.join(p.get('text','') for p in previous[-1]['parts'] if not p.get('thought')) if previous else ''
-                try:
-                    citadas=json.loads(ultima)['citacoes']
-                except (ValueError,KeyError,TypeError):
-                    citadas=[]
-                if not any(evidence.get(i,{}).get('argumentos',{}).get('ferramenta')=='contribuicao_over'
-                           for i in citadas):
-                    repetir=None
+            # O recorte persiste mesmo quando o usuário já mudou de assunto.
+            ultima=''.join(p.get('text','') for p in previous[-1]['parts'] if not p.get('thought')) if previous else ''
+            try:
+                citadas=json.loads(ultima)['citacoes']
+            except (ValueError,KeyError,TypeError):
+                citadas=[]
+            consultas=[evidence[i]['argumentos'] for i in citadas if i in evidence
+                       and evidence[i]['ferramenta']=='consultar_carteira'
+                       and evidence[i]['resultado']['status']=='ok']
+            plano=continuacao_analitica(pergunta,consultas)
+            if repetir and len(consultas)==1 and consultas[0]['ferramenta']=='contribuicao_over':
+                plano=('contribuicao',[{'ferramenta':'contribuicao_over','filtros':repetir}])
+            grafico=re.fullmatch(r'(?:faça |mostre |crie )?(?:um )?gráfico (?:com |da )?(?:a )?evolução do over\s*(30|60|90) (?:em |de )?todos os meses disponíveis[.!?]?', pergunta.strip(), re.I)
+            refs=self.catalogo['referencias']
+            if grafico and len(refs)>1 and not self.recorte_ativo:
+                plano=('grafico',[{'ferramenta':'serie_over','filtros':{
+                    'inicio':refs[0],'fim':refs[-1],'limiares':[int(grafico[1])]}}])
             for tentativa in range(4):
                 restante=self.prazo_segundos-(time.perf_counter()-start)
                 if restante<=0: return result('limite_tempo')
@@ -351,16 +390,14 @@ class Conversa:
                     return result('limite_contexto',erro='Contexto excede o orçamento estimado; restrinja a pergunta.')
                 if len(json.dumps(contents,ensure_ascii=False))+len(instruction)>30_000:
                     return result('limite_contexto',erro='Inicie nova conversa ou restrinja o recorte; histórico não truncado.')
-                if repetir and not current:
-                    call={'name':'consultar_carteira','args':{'ferramenta':'contribuicao_over','filtros':repetir}}
-                    message={'role':'model','parts':[{'functionCall':call}]}
-                elif repetir and evidence[current[0]]['resultado']['status']=='ok':
-                    resposta={'tipo':'resposta','citacoes':current,
-                              'mensagem':resumo_contribuicao(evidence[current[0]]['resultado'],True)}
+                if plano and not current:
+                    message={'role':'model','parts':[{'functionCall':{'name':'consultar_carteira','args':args}}
+                                                     for args in plano[1]]}
+                elif plano and (resposta:=resposta_calculada(plano[0],current,evidence)):
                     message={'role':'model','parts':[{'text':json.dumps(resposta,ensure_ascii=False)}]}
                     execution['analise_conferida']=True
                 else:
-                    repetir=None
+                    plano=None
                     execution['chamadas_modelo']+=1
                     model_start=time.perf_counter()
                     kwargs={'timeout':min(20,restante)} if isinstance(self.backend,Gemini) else {}
@@ -440,7 +477,7 @@ class Conversa:
                         if 'id' in call: response['id']=call['id']
                         responses.append({'functionResponse':response})
                     contents.append({'role':'user','parts':responses})
-                    if orientar_destaques and any('destaques_mensais' in p['functionResponse']['response']['resultado'] for p in responses):
+                    if not plano and orientar_destaques and any('destaques_mensais' in p['functionResponse']['response']['resultado'] for p in responses):
                         orientar_destaques=False
                         instruction+='''\nNa mensagem do gráfico, comente o destaque mensal da série citada em vez de anunciar o gráfico.
 Use até duas frases. Diga de quanto para quanto passou o indicador, os meses e a diferença em pontos

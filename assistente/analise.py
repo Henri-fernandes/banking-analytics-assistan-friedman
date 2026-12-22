@@ -76,6 +76,75 @@ def continuar_contribuicao(pergunta, recorte):
     return filtros
 
 
+def impacto_contribuicao(resultado):
+    pf, pj, total = resultado['linhas']
+    delta = Decimal(total['contribuicao_pp'])
+    if not delta:
+        return 'As contribuições se compensaram e a taxa consolidada não mudou.'
+    ranking = sorted((pf, pj), key=lambda r: Decimal(r['contribuicao_pp']), reverse=delta > 0)
+    maior, menor = ranking
+    if maior['contribuicao_pp'] == menor['contribuicao_pp']:
+        return f"PF e PJ tiveram o mesmo impacto, com {numero(maior['contribuicao_pp'])} p.p. cada."
+    movimento = 'alta' if delta > 0 else 'queda'
+    return (f"{maior['publico']} teve mais peso na {movimento} do Over{resultado['filtros']['limiar']}. "
+            f"A contribuição foi de {numero(maior['contribuicao_pp'])} p.p. para {maior['publico']} "
+            f"e de {numero(menor['contribuicao_pp'])} p.p. para {menor['publico']}.")
+
+
+def pontos_atencao(linhas):
+    """Compara faixas sobrepostas sem inferir migração individual."""
+    taxas = {}
+    for r in linhas:
+        if r['taxa_percentual'] is None:
+            return None
+        taxas.setdefault(r['referencia'], {})[r['limiar']] = Decimal(r['taxa_percentual'])
+    datas = sorted(taxas)
+    if len(datas) < 2 or any(set(t) != {30, 60, 90} for t in taxas.values()):
+        return None
+    if len(destaques_mensais(linhas)) != 3:
+        return None
+    fim = taxas[datas[-1]]
+    textos = []
+    for n, titulo in [(30, 'Atrasos a partir de 30 dias'), (60, 'Atrasos mais longos'), (90, 'Atrasos de 90 dias ou mais')]:
+        inicio = datas[0] if n == 30 else datas[-2]
+        delta = fim[n] - taxas[inicio][n]
+        sentido = 'subiu' if delta > 0 else 'caiu'
+        variacao = f'{sentido} {numero(abs(delta))} p.p.' if abs(delta) >= Decimal('0.005') else 'ficou estável'
+        textos.append(f"{len(textos)+1}. {titulo} — o Over{n} {variacao} de "
+                      f"{mes(inicio, datas[-1])} a {mes(datas[-1])} e fechou em {numero(fim[n])}%.")
+    return '\n\n'.join(textos)
+
+
+def continuacao_analitica(pergunta, consultas):
+    """Retorna somente operações com escopo definido pela última resposta citada."""
+    texto = pergunta.lower().strip().rstrip('?.!')
+    if len(consultas) == 1 and consultas[0]['ferramenta'] == 'contribuicao_over':
+        if re.fullmatch(r'qual (?:público|grupo) teve (?:o )?maior impacto(?: na (?:deterioração|alta|queda) da carteira(?: consolidada)?)?', texto):
+            return 'impacto', consultas
+    if not consultas or any(c['ferramenta'] != 'serie_over' for c in consultas):
+        return None
+    base = consultas[0]['filtros']
+    if any({**c['filtros'], 'publico': None} != {**base, 'publico': None} for c in consultas):
+        return None
+    if len(consultas) == 1 and len(base['limiares']) == 1 and texto in ('quando esse comportamento começou', 'desde quando'):
+        return 'inicio', consultas
+    if set(base['limiares']) != {30, 60, 90}:
+        return None
+    publicos = {c['filtros'].get('publico') for c in consultas}
+    if publicos not in ({None}, {'PF','PJ'}, {None,'PF','PJ'}):
+        return None
+    consolidado = {k:v for k,v in base.items() if k != 'publico'}
+    if publicos == {None} and re.fullmatch(r'quais (?:são )?os (?:três|3) (?:principais )?pontos de atenção', texto):
+        return 'pontos', [{'ferramenta':'serie_over', 'filtros':consolidado}]
+    if re.fullmatch(r'(?:existe algum|qual) público (?:que )?merece (?:acompanhamento prioritário|prioridade)(?:\? justifique com números)?', texto):
+        return 'prioridade', [{'ferramenta':'serie_over', 'filtros':{**consolidado, **f}}
+                              for f in ({}, {'publico':'PF'}, {'publico':'PJ'})]
+    if re.fullmatch(r'(?:prepare |faça )?(?:um )?resumo executivo(?: para (?:apresentar ao |a )?diretor(?:ia)? de crédito)?(?:, incluindo os principais riscos identificados e recomendações de investigação)?', texto):
+        return 'executivo', [{'ferramenta':'serie_over', 'filtros':{**consolidado, **f}}
+                             for f in ({}, {'publico':'PF'}, {'publico':'PJ'})]
+    return None
+
+
 def pedido_executivo(pergunta):
     return re.search(r'\b(?:executiv[oa]|diretor(?:ia)?|diagnóstico)\b', pergunta, re.I)
 
@@ -84,7 +153,7 @@ def pedido_saldos(pergunta):
     return re.search(r'saldo', pergunta, re.I) and re.search(r'evolução|evoluiu|evoluíram', pergunta, re.I)
 
 
-def sintese_publicos(consultas):
+def sintese_publicos(consultas, apenas_prioridade=False):
     if len(consultas) != 3 or any(e['argumentos']['ferramenta'] != 'serie_over' for e in consultas):
         return None
     series = {e['resultado']['filtros'].get('publico'): e['resultado'] for e in consultas}
@@ -111,7 +180,10 @@ def sintese_publicos(consultas):
     comparacao = f'Em {mes(data)}, o Over{n} ficou em {numero(a)}% em PF e {numero(b)}% em PJ.'
     if a != b:
         comparacao += f" Pela taxa de atraso, eu começaria por {'PF' if a > b else 'PJ'}."
-    return resumo + '\n\n' + comparacao
+    saldos = [next(l['numerador_centavos'] for l in series[publico]['linhas']
+                   if (l['referencia'], l['limiar']) == (data, n)) for publico in ('PF', 'PJ')]
+    comparacao += f' Em Over{n}, PF somava {reais(saldos[0])} e PJ, {reais(saldos[1])}.'
+    return comparacao if apenas_prioridade else resumo + '\n\n' + comparacao
 
 
 def sintese_serie(resultado, recorte, executivo):
@@ -139,8 +211,14 @@ def sintese_serie(resultado, recorte, executivo):
         n = a['limiar']
         total, fim = a['denominador_centavos'], b['denominador_centavos']
         atraso, atual = a['numerador_centavos'], b['numerador_centavos']
-        partes.append(f"O saldo da carteira passou de {reais(total)} para {reais(fim)}. "
-                      f"Nos contratos em Over{n}, passou de {reais(atraso)} para {reais(atual)}.")
+        if len(serie) <= 12:
+            partes.append('\n'.join(
+                f"- {mes(r['referencia']).capitalize()} — carteira de {reais(r['denominador_centavos'])}, "
+                f"com {reais(r['numerador_centavos'])} em Over{n} ({numero(r['taxa_percentual'])}%)."
+                for r in serie))
+        else:
+            partes.append(f"O saldo da carteira passou de {reais(total)} para {reais(fim)}. "
+                          f"Nos contratos em Over{n}, passou de {reais(atraso)} para {reais(atual)}.")
         if total > fim > 0 and atraso > atual and atual * total > atraso * fim:
             partes.append(f"A taxa subiu porque a carteira encolheu {numero(Decimal(total-fim)*100/total)}%, "
                           f"mais que a queda de {numero(Decimal(atraso-atual)*100/atraso)}% no saldo em atraso.")
@@ -167,9 +245,8 @@ def resumo_contribuicao(resultado, mostrar_saldos):
             variacao = linha['variacao_saldo_centavos']
             valor += f' (variação de {reais(variacao)} no saldo em atraso)'
         return valor
-    return (f"{periodo}, o Over{filtros['limiar']}{filial} teve uma variação de {pontos(total)}. "
-            f"Desse total, PF contribuiu com {pontos(pf)} e PJ com {pontos(pj)}.\n\n"
-            "A conta considera o peso de cada público na carteira de cada mês.")
+    return (f"{periodo}, o Over{filtros['limiar']}{filial} variou {pontos(total).rstrip('.')}. "
+            f"PF contribuiu com {pontos(pf)} e PJ com {pontos(pj).rstrip('.')}.")
 
 
 def conferir_analise(pergunta, mensagem, evidencias):
@@ -185,6 +262,10 @@ def conferir_analise(pergunta, mensagem, evidencias):
         if (limites and all(re.search(rf'\bover\s*{n}\b', mensagem, re.I) for n in limites)
                 and '%' in mensagem and re.search(r'investig|recomend|acompan|verific|avaliar', mensagem, re.I)):
             return mensagem
+    if pedido_saldos(pergunta) and not executivo:
+        series = [e for e in consultas if e['argumentos']['ferramenta']=='serie_over']
+        if len(series)==1 and all(e['argumentos']['ferramenta'] in ('serie_over','saldo','over') for e in consultas):
+            consultas = series
     if len(consultas) != 1:
         if executivo:
             return sintese_publicos(consultas) or mensagem
