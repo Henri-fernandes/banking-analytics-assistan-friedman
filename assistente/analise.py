@@ -1,4 +1,5 @@
 """Conferência dos recortes de Over e projeção de fatos para a conversa."""
+from calendar import monthrange
 from decimal import Decimal, ROUND_HALF_UP
 import re
 
@@ -48,6 +49,113 @@ def evolucao(linhas):
     return destaques
 
 
+def continuar_contribuicao(pergunta, recorte):
+    """Só resolve pedidos inequívocos no recorte ativo. Outras mudanças ficam com o modelo."""
+    if not recorte or recorte['ferramenta'] != 'contribuicao_over' or len(recorte['consultas']) != 1:
+        return None
+    filtros = dict(recorte['filtros'])
+    texto = pergunta.lower().strip().rstrip('?.!')
+    if re.fullmatch(r'(?:e )?em (?:valores monetários|reais|dinheiro|r\$)', texto):
+        return filtros
+    pedido = re.fullmatch(
+        r'(?:agora,? )?(?:faça |repita )?(?:essa |a )?mesma análise (?:entre |de )'
+        r'(\w+) (?:e|a) (\w+)(?: de (\d{4}))?', texto)
+    if not pedido:
+        return None
+    primeiro, ultimo, ano = pedido.groups()
+    if primeiro not in MESES or ultimo not in MESES:
+        return None
+    if not ano and filtros['inicio'][:4] != filtros['fim'][:4]:
+        return None
+    ano = int(ano or filtros['fim'][:4])
+    if not ano or MESES.index(primeiro) >= MESES.index(ultimo):
+        return None
+    for campo, nome in [('inicio', primeiro), ('fim', ultimo)]:
+        n = MESES.index(nome) + 1
+        filtros[campo] = f'{ano:04}-{n:02}-{monthrange(ano, n)[1]:02}'
+    return filtros
+
+
+def pedido_executivo(pergunta):
+    return re.search(r'\b(?:executiv[oa]|diretor(?:ia)?|diagnóstico)\b', pergunta, re.I)
+
+
+def pedido_saldos(pergunta):
+    return re.search(r'saldo', pergunta, re.I) and re.search(r'evolução|evoluiu|evoluíram', pergunta, re.I)
+
+
+def sintese_publicos(consultas):
+    if len(consultas) != 3 or any(e['argumentos']['ferramenta'] != 'serie_over' for e in consultas):
+        return None
+    series = {e['resultado']['filtros'].get('publico'): e['resultado'] for e in consultas}
+    if set(series) != {None, 'PF', 'PJ'}:
+        return None
+    base = series[None]
+    if len({r['filtros'].get('filial') for r in series.values()}) != 1:
+        return None
+    def pontos(r):
+        return {(l['referencia'], l['limiar']): l['taxa_percentual'] for l in r['linhas']}
+    consolidado = pontos(base)
+    pf, pj = pontos(series['PF']), pontos(series['PJ'])
+    if not consolidado or pf.keys() != consolidado.keys() or pj.keys() != consolidado.keys():
+        return None
+    data, n = max(consolidado)
+    taxas = [p[data, n] for p in (pf, pj)]
+    if None in taxas:
+        return None
+    filial = base['filtros'].get('filial')
+    resumo = sintese_serie(base, f' ({filial})' if filial else '', True)
+    if not resumo:
+        return None
+    a, b = map(Decimal, taxas)
+    comparacao = f'Em {mes(data)}, o Over{n} ficou em {numero(a)}% em PF e {numero(b)}% em PJ.'
+    if a != b:
+        comparacao += f" Pela taxa de atraso, eu começaria por {'PF' if a > b else 'PJ'}."
+    return resumo + '\n\n' + comparacao
+
+
+def sintese_serie(resultado, recorte, executivo):
+    linhas = resultado['linhas']
+    grupos = {}
+    for linha in linhas:
+        grupos.setdefault(linha['limiar'], []).append(linha)
+    if not grupos or len(destaques_mensais(linhas)) != len(grupos):
+        return None
+    if not executivo and len(grupos) != 1:
+        return None
+    textos = []
+    datas = sorted({r['referencia'] for r in linhas})
+    periodo = f"De {mes(datas[0], datas[-1])} a {mes(datas[-1])}{recorte}"
+    for n, serie in sorted(grupos.items()):
+        serie.sort(key=lambda r: r['referencia'])
+        if [r['referencia'] for r in serie] != datas:
+            return None
+        a, b = serie[0], serie[-1]
+        textos.append(f"o Over{n} passou de {numero(a['taxa_percentual'])}% para {numero(b['taxa_percentual'])}%")
+    partes = [f"{periodo}, " + ', '.join(textos) + '.']
+    if len(grupos) == 1:
+        serie = next(iter(grupos.values()))
+        a, b = serie[0], serie[-1]
+        n = a['limiar']
+        total, fim = a['denominador_centavos'], b['denominador_centavos']
+        atraso, atual = a['numerador_centavos'], b['numerador_centavos']
+        partes.append(f"O saldo da carteira passou de {reais(total)} para {reais(fim)}. "
+                      f"Nos contratos em Over{n}, passou de {reais(atraso)} para {reais(atual)}.")
+        if total > fim > 0 and atraso > atual and atual * total > atraso * fim:
+            partes.append(f"A taxa subiu porque a carteira encolheu {numero(Decimal(total-fim)*100/total)}%, "
+                          f"mais que a queda de {numero(Decimal(atraso-atual)*100/atraso)}% no saldo em atraso.")
+    if executivo:
+        grave = max(grupos)
+        serie = grupos[grave]
+        delta = Decimal(serie[-1]['taxa_percentual']) - Decimal(serie[0]['taxa_percentual'])
+        if delta > 0:
+            partes.append(f"O atraso de {grave} dias ou mais ganhou {numero(delta)} p.p. na carteira. "
+                          "Vale conferir quanto dessa alta veio da mudança no saldo total.")
+        partes.append(f"Eu acompanharia os contratos mês a mês para ver quais chegaram ao Over{grave} "
+                      "e separaria pagamentos e renegociações. As taxas sozinhas não mostram esse movimento.")
+    return '\n\n'.join(partes)
+
+
 def resumo_contribuicao(resultado, mostrar_saldos):
     filtros = resultado['filtros']
     periodo = f"De {mes(filtros['inicio'],filtros['fim'])} a {mes(filtros['fim'])}"
@@ -57,8 +165,7 @@ def resumo_contribuicao(resultado, mostrar_saldos):
         valor = numero(linha['contribuicao_pp']) + ' p.p.'
         if mostrar_saldos:
             variacao = linha['variacao_saldo_centavos']
-            sentido = 'queda' if variacao < 0 else 'alta' if variacao else 'variação'
-            valor += f' ({sentido} de {reais(abs(variacao))} no saldo em atraso)'
+            valor += f' (variação de {reais(variacao)} no saldo em atraso)'
         return valor
     return (f"{periodo}, o Over{filtros['limiar']}{filial} teve uma variação de {pontos(total)}. "
             f"Desse total, PF contribuiu com {pontos(pf)} e PJ com {pontos(pj)}.\n\n"
@@ -71,7 +178,16 @@ def conferir_analise(pergunta, mensagem, evidencias):
     contribuicoes = [e for e in consultas if e['argumentos']['ferramenta'] == 'contribuicao_over']
     if len(contribuicoes) == 1 and re.search(r'contribu|participaç|peso', pergunta, re.I):
         return resumo_contribuicao(contribuicoes[0]['resultado'], re.search(r'saldo|reais|R\$', pergunta, re.I))
+    executivo = pedido_executivo(pergunta)
+    if executivo and consultas and all(e['argumentos']['ferramenta'] == 'serie_over' for e in consultas):
+        # Preserve uma síntese do modelo que já cobre os indicadores e recomenda uma investigação.
+        limites = {r['limiar'] for e in consultas for r in e['resultado']['linhas']}
+        if (limites and all(re.search(rf'\bover\s*{n}\b', mensagem, re.I) for n in limites)
+                and '%' in mensagem and re.search(r'investig|recomend|acompan|verific|avaliar', mensagem, re.I)):
+            return mensagem
     if len(consultas) != 1:
+        if executivo:
+            return sintese_publicos(consultas) or mensagem
         return mensagem
     consulta = consultas[0]
     operacao = consulta['argumentos']['ferramenta']
@@ -89,6 +205,8 @@ def conferir_analise(pergunta, mensagem, evidencias):
                 f"{fatos['contratos_carteira']} contratos estavam em Over{filtros['limiar']}. "
                 f"Eles somavam {fatos['saldo_over']}, ou {fatos['taxa_over']} dos "
                 f"{fatos['saldo_carteira']} da carteira.")
+    if operacao == 'serie_over' and (executivo or pedido_saldos(pergunta)):
+        return sintese_serie(resultado, recorte, executivo) or mensagem
     if operacao != 'serie_over' or len(filtros.get('limiares',[])) != 1:
         return mensagem
     dados = evolucao(linhas)

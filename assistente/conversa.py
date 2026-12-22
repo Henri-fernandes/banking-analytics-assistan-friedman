@@ -14,7 +14,8 @@ from fontes.documentos import Documento
 from fontes.embeddings import assinatura
 from assistente.gemini import Gemini
 from assistente.graficos import grafico_over,comparar_publicos
-from assistente.analise import conferir_analise,evolucao,resumo_over
+from assistente.analise import (conferir_analise, continuar_contribuicao, evolucao,
+                                pedido_executivo, pedido_saldos, resumo_contribuicao, resumo_over)
 from assistente.observabilidade import ObservadorLocal
 from assistente.guardrails import associacoes_conferidas,percentuais
 from assistente.ferramentas import FERRAMENTAS,FILTROS,DECLARACOES,validar_chamada
@@ -288,6 +289,9 @@ class Conversa:
                           'Diga quais contratos estão em atraso nesse grupo, usando o número de dias. '
                           'Em outro parágrafo, ofereça analisar o saldo desses contratos e pergunte de qual mês.')
             instruction+=' Sem fórmula, critérios internos ou menção ao arquivo. Use citacoes.'
+        analitica=isinstance(pergunta,str) and (pedido_executivo(pergunta) or pedido_saldos(pergunta))
+        if analitica:
+            instruction+='\nUse serie_over para todo o intervalo e todos os indicadores em discussão. Compare os saldos inicial e final, explique a taxa e diferencie hipóteses dos fatos. Para a diretoria, cite também comparações PF/PJ disponíveis no mesmo período, priorize riscos e recomende investigações. Evite oferecer outro gráfico.'
         metadata={'hash_pdf':self.documento.assinatura,'hash_planilha':self.hash_planilha,
                   'procedimento':PROCEDIMENTO,'parametros_modelo':getattr(self.backend,'parametros',{}),
                   'instrucao_sha256':hashlib.sha256(instruction.encode()).hexdigest(),
@@ -308,7 +312,19 @@ class Conversa:
             contents=selected+[{'role':'user','parts':[{'text':pergunta}]}]
             evidence=copy.deepcopy(self.evidencias);current=[]
             regra_encontrada=False
-            orientar_destaques=True
+            orientar_destaques=not analitica
+            repetir=continuar_contribuicao(pergunta,self.recorte_ativo)
+            if repetir:
+                # O recorte de carteira sobrevive a uma pergunta documental. Não retomar
+                # automaticamente a contribuição se o último turno já mudou de assunto.
+                ultima=''.join(p.get('text','') for p in previous[-1]['parts'] if not p.get('thought')) if previous else ''
+                try:
+                    citadas=json.loads(ultima)['citacoes']
+                except (ValueError,KeyError,TypeError):
+                    citadas=[]
+                if not any(evidence.get(i,{}).get('argumentos',{}).get('ferramenta')=='contribuicao_over'
+                           for i in citadas):
+                    repetir=None
             for tentativa in range(4):
                 restante=self.prazo_segundos-(time.perf_counter()-start)
                 if restante<=0: return result('limite_tempo')
@@ -335,24 +351,34 @@ class Conversa:
                     return result('limite_contexto',erro='Contexto excede o orçamento estimado; restrinja a pergunta.')
                 if len(json.dumps(contents,ensure_ascii=False))+len(instruction)>30_000:
                     return result('limite_contexto',erro='Inicie nova conversa ou restrinja o recorte; histórico não truncado.')
-                execution['chamadas_modelo']+=1
-                model_start=time.perf_counter()
-                kwargs={'timeout':min(20,restante)} if isinstance(self.backend,Gemini) else {}
-                if isinstance(self.backend,Gemini) and (regra_encontrada or (
-                        tentativa==3 and any(evidence[i]['resultado']['status']=='ok' for i in current))):
-                    # Preserve o orçamento: a última chamada deve sintetizar as
-                    # evidências já recebidas, em vez de abrir outra consulta.
-                    kwargs['finalizar']=True
-                try:
-                    message=self.backend.gerar(copy.deepcopy(contents),copy.deepcopy(DECLARACOES),instruction,**kwargs)
-                finally:
-                    execution['modelos'].append({'modelo':getattr(self.backend,'modelo_efetivo','controlado'),
-                        'duracao_segundos':time.perf_counter()-model_start})
+                if repetir and not current:
+                    call={'name':'consultar_carteira','args':{'ferramenta':'contribuicao_over','filtros':repetir}}
+                    message={'role':'model','parts':[{'functionCall':call}]}
+                elif repetir and evidence[current[0]]['resultado']['status']=='ok':
+                    resposta={'tipo':'resposta','citacoes':current,
+                              'mensagem':resumo_contribuicao(evidence[current[0]]['resultado'],True)}
+                    message={'role':'model','parts':[{'text':json.dumps(resposta,ensure_ascii=False)}]}
+                    execution['analise_conferida']=True
+                else:
+                    repetir=None
+                    execution['chamadas_modelo']+=1
+                    model_start=time.perf_counter()
+                    kwargs={'timeout':min(20,restante)} if isinstance(self.backend,Gemini) else {}
+                    if isinstance(self.backend,Gemini) and (regra_encontrada or (
+                            tentativa==3 and any(evidence[i]['resultado']['status']=='ok' for i in current))):
+                        # Preserve o orçamento: a última chamada deve sintetizar as
+                        # evidências já recebidas, em vez de abrir outra consulta.
+                        kwargs['finalizar']=True
+                    try:
+                        message=self.backend.gerar(copy.deepcopy(contents),copy.deepcopy(DECLARACOES),instruction,**kwargs)
+                    finally:
+                        execution['modelos'].append({'modelo':getattr(self.backend,'modelo_efetivo','controlado'),
+                            'duracao_segundos':time.perf_counter()-model_start})
+                    usage=getattr(self.backend,'uso',{})
+                    if not isinstance(usage,dict): usage={}
+                    execution.setdefault('uso_modelo',[]).append({k:v for k,v in usage.items() if k in ('promptTokenCount','candidatesTokenCount','totalTokenCount') and type(v) is int})
                 self._validar_fontes()
                 if time.perf_counter()-start>=self.prazo_segundos: return result('limite_tempo')
-                usage=getattr(self.backend,'uso',{})
-                if not isinstance(usage,dict): usage={}
-                execution.setdefault('uso_modelo',[]).append({k:v for k,v in usage.items() if k in ('promptTokenCount','candidatesTokenCount','totalTokenCount') and type(v) is int})
                 if not isinstance(message,dict) or message.get('role')!='model' or not isinstance(message.get('parts'),list) or not message['parts']:
                     raise ValueError('resposta_modelo_invalida: conteúdo fora do formato')
                 if any(not isinstance(p,dict) for p in message['parts']): raise ValueError('resposta_modelo_invalida: partes inválidas')
