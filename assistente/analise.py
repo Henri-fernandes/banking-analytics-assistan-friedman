@@ -2,6 +2,7 @@
 from calendar import monthrange
 from decimal import Decimal, ROUND_HALF_UP
 import re
+import unicodedata
 
 from assistente.graficos import destaques_mensais
 
@@ -104,15 +105,64 @@ def pontos_atencao(linhas):
     if len(destaques_mensais(linhas)) != 3:
         return None
     fim = taxas[datas[-1]]
-    textos = []
-    for n, titulo in [(30, 'Atrasos a partir de 30 dias'), (60, 'Atrasos mais longos'), (90, 'Atrasos de 90 dias ou mais')]:
-        inicio = datas[0] if n == 30 else datas[-2]
-        delta = fim[n] - taxas[inicio][n]
-        sentido = 'subiu' if delta > 0 else 'caiu'
-        variacao = f'{sentido} {numero(abs(delta))} p.p.' if abs(delta) >= Decimal('0.005') else 'ficou estável'
-        textos.append(f"{len(textos)+1}. {titulo} — o Over{n} {variacao} de "
-                      f"{mes(inicio, datas[-1])} a {mes(datas[-1])} e fechou em {numero(fim[n])}%.")
+    saldos = {r['limiar']:r['numerador_centavos'] for r in linhas if r['referencia'] == datas[-1]}
+    delta = fim[60] - taxas[datas[-2]][60]
+    sentido = 'subiu' if delta > 0 else 'caiu'
+    variacao = f'{sentido} {numero(abs(delta))} p.p.' if abs(delta) >= Decimal('0.005') else 'ficou estável'
+    textos = [
+        f"1. Em {mes(datas[-1])}, o Over30 representava {numero(fim[30])}% da carteira. "
+        f"São {reais(saldos[30])} em contratos com 30 dias ou mais de atraso.",
+        f"2. De {mes(datas[-2], datas[-1])} a {mes(datas[-1])}, o Over60 {variacao} "
+        f"e fechou em {numero(fim[60])}%.",
+        f"3. O Over90 chegou a {numero(fim[90])}% da carteira."
+    ]
+    if saldos[30]:
+        parcela = Decimal(saldos[90]) * 100 / saldos[30]
+        textos[-1] += f" Isso equivale a {numero(parcela)}% do saldo em Over30."
     return '\n\n'.join(textos)
+
+
+def planejar_serie(pergunta, referencias):
+    """Resolve séries consolidadas explícitas. Qualificadores desconhecidos ficam com o modelo."""
+    if len(referencias) < 2:
+        return None
+    texto = unicodedata.normalize('NFD', pergunta.casefold())
+    texto = ''.join(c for c in texto if not unicodedata.combining(c))
+    limites = [int(n) for n in re.findall(r'\bover\s*(30|60|90)\b', texto)]
+    if not limites:
+        return None
+    resto = re.sub(r'\bover\s*(30|60|90)\b', ' ', texto)
+    todos = re.search(r'\btodos os meses(?: disponiveis)?\b', resto)
+    if todos:
+        inicio, fim = referencias[0], referencias[-1]
+        resto = resto[:todos.start()] + resto[todos.end():]
+    else:
+        periodo = re.search(r'\b(?:entre|de)\s+([a-z]+)\s+(?:e|a|ate)\s+([a-z]+)\s+de\s+(\d{4})\b', resto)
+        if not periodo:
+            return None
+        a, b, ano = periodo.groups()
+        meses = [m.replace('ç','c') for m in MESES]
+        if a not in meses or b not in meses:
+            return None
+        fechamentos = {d[:7]:d for d in referencias}
+        inicio, fim = (fechamentos.get(f'{ano}-{meses.index(m)+1:02}') for m in (a,b))
+        if not inicio or not fim or inicio >= fim:
+            return None
+        resto = resto[:periodo.start()] + resto[periodo.end():]
+    if re.search(r'[^a-z\s,.?!]', resto):
+        return None
+    palavras = set(re.findall('[a-z]+', resto))
+    comuns = set('a o e os as do da de dos das em na no com um uma por favor para mostre mostra quero traga analise faca carteira credito indicadores considerando base'.split())
+    if (set(limites) == {30,60,90} and 'diagnostico' in palavras
+            and palavras <= comuns | {'diagnostico','consolidado','consolidada'}):
+        tipo = 'diagnostico'
+    elif (len(limites) == 1 and palavras & {'saldo','saldos','emprestado','emprestamos'}
+          and palavras <= comuns | set('saldo saldos emprestado emprestamos quanto tinhamos estava mes mensal mensais evolucao valores reais total principal'.split())):
+        tipo = 'saldos'
+    else:
+        return None
+    filtros = {'inicio':inicio, 'fim':fim, 'limiares':sorted(set(limites))}
+    return tipo, [{'ferramenta':'serie_over','filtros':filtros}]
 
 
 def continuacao_analitica(pergunta, consultas):
@@ -124,7 +174,9 @@ def continuacao_analitica(pergunta, consultas):
     if not consultas or any(c['ferramenta'] != 'serie_over' for c in consultas):
         return None
     base = consultas[0]['filtros']
-    if any({**c['filtros'], 'publico': None} != {**base, 'publico': None} for c in consultas):
+    def escopo(filtros):
+        return (filtros.get('inicio'), filtros.get('fim'), filtros.get('filial'), sorted(filtros['limiares']))
+    if any(escopo(c['filtros']) != escopo(base) for c in consultas):
         return None
     if len(consultas) == 1 and len(base['limiares']) == 1 and texto in ('quando esse comportamento começou', 'desde quando'):
         return 'inicio', consultas
@@ -134,7 +186,7 @@ def continuacao_analitica(pergunta, consultas):
     if publicos not in ({None}, {'PF','PJ'}, {None,'PF','PJ'}):
         return None
     consolidado = {k:v for k,v in base.items() if k != 'publico'}
-    if publicos == {None} and re.fullmatch(r'quais (?:são )?os (?:três|3) (?:principais )?pontos de atenção', texto):
+    if re.fullmatch(r'quais (?:são )?os (?:três|3) (?:principais )?pontos de atenção', texto):
         return 'pontos', [{'ferramenta':'serie_over', 'filtros':consolidado}]
     if re.fullmatch(r'(?:existe algum|qual) público (?:que )?merece (?:acompanhamento prioritário|prioridade)(?:\? justifique com números)?', texto):
         return 'prioridade', [{'ferramenta':'serie_over', 'filtros':{**consolidado, **f}}
@@ -226,6 +278,11 @@ def sintese_serie(resultado, recorte, executivo):
         grave = max(grupos)
         serie = grupos[grave]
         delta = Decimal(serie[-1]['taxa_percentual']) - Decimal(serie[0]['taxa_percentual'])
+        if len(grupos) > 1 and 30 in grupos:
+            pico = next(d for d in destaques_mensais(linhas) if d['limiar'] == 30)
+            if not pico.get('empate') and Decimal(pico.get('variacao_pp', 0)) > 0:
+                partes.append(f"O maior aumento do Over30 foi de {mes(pico['de'], pico['ate'])} "
+                              f"a {mes(pico['ate'])}, com alta de {numero(pico['variacao_pp'])} p.p.")
         if delta > 0:
             partes.append(f"O atraso de {grave} dias ou mais ganhou {numero(delta)} p.p. na carteira. "
                           "Vale conferir quanto dessa alta veio da mudança no saldo total.")

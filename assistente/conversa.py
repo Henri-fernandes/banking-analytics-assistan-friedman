@@ -16,7 +16,7 @@ from assistente.gemini import Gemini
 from assistente.graficos import grafico_over,comparar_publicos
 from assistente.analise import (conferir_analise, continuar_contribuicao, evolucao,
                                 continuacao_analitica, impacto_contribuicao, pontos_atencao,
-                                sintese_publicos, mes, numero,
+                                sintese_publicos, sintese_serie, planejar_serie, mes, numero,
                                 pedido_executivo, pedido_saldos, resumo_contribuicao, resumo_over)
 from assistente.observabilidade import ObservadorLocal
 from assistente.guardrails import associacoes_conferidas,percentuais
@@ -206,6 +206,9 @@ def resposta_calculada(tipo, ids, evidencias):
         texto=resumo_contribuicao(dados,True)
     elif tipo=='impacto':
         texto=impacto_contribuicao(dados)
+    elif tipo in ('saldos','diagnostico'):
+        texto=sintese_serie(dados, '', tipo=='diagnostico')
+        resposta['grafico']={'evidencia_id':ids[0]}
     elif tipo=='pontos':
         texto=pontos_atencao(dados['linhas'])
     elif tipo in ('executivo','prioridade'):
@@ -361,6 +364,8 @@ class Conversa:
                 plano=('contribuicao',[{'ferramenta':'contribuicao_over','filtros':repetir}])
             grafico=re.fullmatch(r'(?:faça |mostre |crie )?(?:um )?gráfico (?:com |da )?(?:a )?evolução do over\s*(30|60|90) (?:em |de )?todos os meses disponíveis[.!?]?', pergunta.strip(), re.I)
             refs=self.catalogo['referencias']
+            if not self.recorte_ativo and not plano:
+                plano=planejar_serie(pergunta,refs)
             if grafico and len(refs)>1 and not self.recorte_ativo:
                 plano=('grafico',[{'ferramenta':'serie_over','filtros':{
                     'inicio':refs[0],'fim':refs[-1],'limiares':[int(grafico[1])]}}])
