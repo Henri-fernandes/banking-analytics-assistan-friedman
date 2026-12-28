@@ -123,7 +123,7 @@ def pontos_atencao(linhas):
 
 
 def planejar_serie(pergunta, referencias):
-    """Resolve séries consolidadas explícitas. Qualificadores desconhecidos ficam com o modelo."""
+    """Resolve séries com período e público explícitos. Qualificadores desconhecidos ficam com o modelo."""
     if len(referencias) < 2:
         return None
     texto = unicodedata.normalize('NFD', pergunta.casefold())
@@ -151,9 +151,18 @@ def planejar_serie(pergunta, referencias):
         resto = resto[:periodo.start()] + resto[periodo.end():]
     if re.search(r'[^a-z\s,.?!]', resto):
         return None
+    segmento = re.search(r'\b(?:so|somente|apenas|exclusivamente)\s+(?:para\s+)?(pf|pj)\b', resto)
+    publico = segmento[1].upper() if segmento else None
+    if segmento:
+        resto = resto[:segmento.start()] + resto[segmento.end():]
     palavras = set(re.findall('[a-z]+', resto))
     comuns = set('a o e os as do da de dos das em na no com um uma por favor para mostre mostra quero traga analise faca carteira credito indicadores considerando base'.split())
-    if (set(limites) == {30,60,90} and 'diagnostico' in palavras
+    if (not publico and {'compare', 'pf', 'pj'} <= palavras
+            and palavras <= comuns | {'compare','pf','pj','ao','longo','entre'}):
+        filtros = {'inicio':inicio, 'fim':fim, 'limiares':sorted(set(limites))}
+        return 'comparacao', [{'ferramenta':'serie_over', 'filtros':{**filtros, 'publico':p}}
+                              for p in ('PF','PJ')]
+    if (not publico and set(limites) == {30,60,90} and 'diagnostico' in palavras
             and palavras <= comuns | {'diagnostico','consolidado','consolidada'}):
         tipo = 'diagnostico'
     elif (len(limites) == 1 and palavras & {'saldo','saldos','emprestado','emprestamos'}
@@ -162,6 +171,8 @@ def planejar_serie(pergunta, referencias):
     else:
         return None
     filtros = {'inicio':inicio, 'fim':fim, 'limiares':sorted(set(limites))}
+    if publico:
+        filtros['publico'] = publico
     return tipo, [{'ferramenta':'serie_over','filtros':filtros}]
 
 
@@ -180,6 +191,9 @@ def continuacao_analitica(pergunta, consultas):
         return None
     if len(consultas) == 1 and len(base['limiares']) == 1 and texto in ('quando esse comportamento começou', 'desde quando'):
         return 'inicio', consultas
+    if (len(consultas) == 1 and len(base['limiares']) == 1 and re.fullmatch(
+            r'como (?:o percentual (?:de inadimplência )?pode (?:aumentar|subir) enquanto o saldo (?:em atraso )?(?:diminui|cai)|(?:você )?explicaria (?:esses|estes) números para alguém que acha que a inadimplência caiu)', texto)):
+        return 'efeito_saldos', consultas
     if set(base['limiares']) != {30, 60, 90}:
         return None
     publicos = {c['filtros'].get('publico') for c in consultas}
@@ -236,6 +250,40 @@ def sintese_publicos(consultas, apenas_prioridade=False):
                    if (l['referencia'], l['limiar']) == (data, n)) for publico in ('PF', 'PJ')]
     comparacao += f' Em Over{n}, PF somava {reais(saldos[0])} e PJ, {reais(saldos[1])}.'
     return comparacao if apenas_prioridade else resumo + '\n\n' + comparacao
+
+
+def explicar_taxa_e_saldo(linhas):
+    if len(linhas) < 2 or any(r['taxa_percentual'] is None for r in linhas):
+        return None
+    serie = sorted(linhas, key=lambda r: r['referencia'])
+    a, b = serie[0], serie[-1]
+    total, fim = a['denominador_centavos'], b['denominador_centavos']
+    atraso, atual = a['numerador_centavos'], b['numerador_centavos']
+    if not (total > fim > 0 and atraso > atual and atual * total > atraso * fim):
+        return None
+    periodo = f"De {mes(a['referencia'], b['referencia'])} a {mes(b['referencia'])}"
+    queda_saldo = numero(Decimal(atraso-atual)*100/atraso)
+    queda_carteira = numero(Decimal(total-fim)*100/total)
+    return (f"{periodo}, o saldo em Over{a['limiar']} caiu {queda_saldo}%, de {reais(atraso)} para {reais(atual)}. "
+            f"A carteira encolheu {queda_carteira}%, de {reais(total)} para {reais(fim)}. "
+            f"Como a carteira caiu mais depressa, a taxa subiu de {numero(a['taxa_percentual'])}% "
+            f"para {numero(b['taxa_percentual'])}%.")
+
+
+def resumo_comparacao(fontes):
+    textos = []
+    for fonte in fontes:
+        dados = fonte['resultado']
+        publico = dados['filtros']['publico']
+        linhas = dados['linhas']
+        referencia = max(r['referencia'] for r in linhas)
+        valores = [f"Over{r['limiar']} em {numero(r['taxa_percentual'])}%"
+                   for r in sorted(linhas, key=lambda r: r['limiar'])
+                   if r['referencia'] == referencia and r['taxa_percentual'] is not None]
+        if not valores:
+            return None
+        textos.append(f"Em {mes(referencia)}, {publico} fechou com " + ', '.join(valores) + '.')
+    return ' '.join(textos)
 
 
 def sintese_serie(resultado, recorte, executivo):

@@ -17,6 +17,7 @@ from assistente.graficos import grafico_over,comparar_publicos
 from assistente.analise import (conferir_analise, continuar_contribuicao, evolucao,
                                 continuacao_analitica, impacto_contribuicao, pontos_atencao,
                                 sintese_publicos, sintese_serie, planejar_serie, mes, numero,
+                                explicar_taxa_e_saldo, resumo_comparacao,
                                 pedido_executivo, pedido_saldos, resumo_contribuicao, resumo_over)
 from assistente.observabilidade import ObservadorLocal
 from assistente.guardrails import associacoes_conferidas,percentuais
@@ -207,8 +208,14 @@ def resposta_calculada(tipo, ids, evidencias):
     elif tipo=='impacto':
         texto=impacto_contribuicao(dados)
     elif tipo in ('saldos','diagnostico'):
-        texto=sintese_serie(dados, '', tipo=='diagnostico')
+        publico=dados['filtros'].get('publico')
+        texto=sintese_serie(dados, f' ({publico})' if publico else '', tipo=='diagnostico')
         resposta['grafico']={'evidencia_id':ids[0]}
+    elif tipo=='efeito_saldos':
+        texto=explicar_taxa_e_saldo(dados['linhas'])
+    elif tipo=='comparacao':
+        texto=resumo_comparacao(fontes)
+        resposta['grafico']={'evidencia_ids':list(ids)}
     elif tipo=='pontos':
         texto=pontos_atencao(dados['linhas'])
     elif tipo in ('executivo','prioridade'):
