@@ -4,7 +4,7 @@ from fontes.carteira import Carteira
 from fontes.documentos import Documento
 
 FERRAMENTAS=('saldo','over','serie_over','contribuicao_over','contratos','renegociacoes','concessoes','propostas','safras')
-FILTROS={'saldo':{'referencia','publico','filial'},'over':{'referencia','publico','filial','limiar'},
+FILTROS={'contratos_gold':set(),'saldo':{'referencia','publico','filial'},'over':{'referencia','publico','filial','limiar'},
          'contribuicao_over':{'inicio','fim','limiar','filial'},
          'contratos':{'referencia','ids'},'renegociacoes':{'inicio','fim'},'concessoes':{'inicio','fim'},
          'propostas':{'situacao'},'safras':{'safras','mob','limiar'},

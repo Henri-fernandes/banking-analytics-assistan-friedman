@@ -5,6 +5,12 @@ def fontes_publicas(evidencias):
     result=[];seen=set()
     for evidence in evidencias.values():
         output=evidence.get('resultado',{})
+        if (evidence.get('argumentos', {}).get('ferramenta')=='contratos_gold'
+                and output.get('status')=='ok'):
+            result.append({'tipo':'dados','fonte':output['fonte'],
+                           'consultado_em':output['consultado_em'],'indicador':'contratos_gold',
+                           'recorte':{}})
+            continue
         version=output.get('fonte_sha256')
         if not isinstance(version,str) or len(version)!=64: continue
         for chunk in output.get('trechos',[]):

@@ -32,7 +32,7 @@ Para uma definição simples, uma frase costuma bastar. Explique a fórmula, os 
 ou a contagem de dias quando a pessoa pedir esse detalhe. Em consultas de taxa,
 diga o percentual e o recorte. Preserve a unidade: saldo da carteira e quantidade
 de contratos são medidas diferentes.
-Over em reais é o saldo principal dos contratos na faixa de atraso pedida.
+Over em reais usa o saldo principal dos contratos na faixa de atraso pedida. Na resposta comum, chame essa medida de “saldo” ou “saldo em Over”. Use o nome técnico quando a pergunta pedir a composição do saldo ou a metodologia.
 Over em percentual é a participação desse saldo na carteira. Só explique a divisão se pedirem.
 Deixe os nomes de arquivos e as referências no campo citacoes, que aparece em
 Fontes consultadas. No texto, mencione a origem quando a pessoa perguntar por ela.
@@ -219,7 +219,10 @@ def resposta_calculada(tipo, ids, evidencias):
         return None
     dados=fontes[0]['resultado']
     resposta={'tipo':'resposta','citacoes':list(ids)}
-    if tipo=='contribuicao':
+    if tipo=='contratos_gold':
+        quantidade=dados['linhas'][0]['quantidade']
+        texto=f'A Gold de crédito do Databricks tem {quantidade} contratos registrados.'
+    elif tipo=='contribuicao':
         texto=resumo_contribuicao(dados,True)
     elif tipo=='impacto':
         texto=impacto_contribuicao(dados)
@@ -256,7 +259,8 @@ def resposta_calculada(tipo, ids, evidencias):
 
 
 class Conversa:
-    def __init__(self,backend=None,pdf=ROOT/'output/pdf/regras_credito_v1.pdf',planilha=ROOT/'outputs/base-inicial/base_credito_v1.xlsx',observador=None,recuperador=None,metodo_busca='textual',preferencias=None,prazo_segundos=60,orcamento_tokens=12000,qdrant_local=False,rerank=False):
+    def __init__(self,backend=None,pdf=ROOT/'output/pdf/regras_credito_v1.pdf',planilha=ROOT/'outputs/base-inicial/base_credito_v1.xlsx',observador=None,recuperador=None,metodo_busca='textual',preferencias=None,prazo_segundos=60,orcamento_tokens=12000,qdrant_local=False,rerank=False,contratos_gold=None):
+        self.contratos_gold=contratos_gold
         if type(prazo_segundos) not in (int,float) or not 1<=prazo_segundos<=120 or type(orcamento_tokens) is not int or not 1<=orcamento_tokens<=12000:
             raise ValueError('filtro_invalido: orçamento de execução inválido')
         self.prazo_segundos=prazo_segundos;self.orcamento_tokens=orcamento_tokens
@@ -333,6 +337,13 @@ class Conversa:
             if self.recuperador is not None:
                 return self.recuperador.buscar(args['pergunta'],limite=args.get('limite',3),metodo=self.metodo_busca)
             return self.documento.buscar(args['pergunta'],limite=args.get('limite',3))
+        if args['ferramenta']=='contratos_gold':
+            if self.contratos_gold is None:
+                raise ValueError('databricks_indisponivel: conexão Gold desabilitada para esta sessão')
+            try:
+                return self.contratos_gold.contar()
+            except (OSError, KeyError, TypeError, ValueError, IndexError):
+                raise ValueError('databricks_indisponivel: a Gold não retornou a contagem') from None
         if args['ferramenta']=='serie_over' and 'fim' not in args['filtros']:
             return {'status':'filtro_invalido','erro':'serie_over exige fim explícito em YYYY-MM-DD. Resolva o fim pelo período solicitado ou herdado; não escolha a última referência automaticamente.'}
         with Carteira(self.planilha) as source: return source.consultar(args['ferramenta'],**args['filtros'])
@@ -396,6 +407,9 @@ class Conversa:
             if grafico and len(refs)>1 and not consultas:
                 plano=('grafico',[{'ferramenta':'serie_over','filtros':{
                     'inicio':refs[0],'fim':refs[-1],'limiares':[int(grafico[1])]}}])
+            if re.fullmatch(r'quantos contratos (?:temos|há|existem) na gold (?:de crédito )?do databricks[?.!]?',
+                            pergunta.strip(), re.I):
+                plano=('contratos_gold',[{'ferramenta':'contratos_gold','filtros':{}}])
             for tentativa in range(4):
                 restante=self.prazo_segundos-(time.perf_counter()-start)
                 if restante<=0: return result('limite_tempo')

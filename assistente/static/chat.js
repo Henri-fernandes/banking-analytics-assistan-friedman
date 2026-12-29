@@ -79,6 +79,7 @@ function mostrar(papel,texto,grafico,graficos,fontes){
           fonte.recorte?.publico?' · '+fonte.recorte.publico:
           ['saldo','over','serie_over','contribuicao_over','safras'].includes(fonte.indicador)&&fonte.tipo==='dados'
             ?' · Carteira consolidada (PF e PJ)':'')+
+        (fonte.consultado_em?' · '+fonte.consultado_em:'')+
         (fonte.recorte?.filial?' · '+fonte.recorte.filial:'')+
         (fonte.recorte?.limiar?' · Over'+fonte.recorte.limiar:'')+
         (Array.isArray(fonte.recorte?.limiares)?' · '+fonte.recorte.limiares.map(n=>'Over'+n).join(', '):'');

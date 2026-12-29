@@ -3,12 +3,15 @@ from pathlib import Path
 import re
 from urllib.parse import urlsplit
 
+from fontes.databricks import ContratosDatabricks, validar_databricks
+
 ROOT=Path(__file__).resolve().parents[1]
 OBRIGATORIOS=('GEMINI_API_KEY','DATABASE_URL',
               'LANGFUSE_PUBLIC_KEY','LANGFUSE_SECRET_KEY','LANGFUSE_BASE_URL','SESSION_SECRET')
 
 
 def validar_configuracao(config):
+    validar_databricks(config)
     if 'GROQ_API_KEY' in config and (not isinstance(config['GROQ_API_KEY'],str)
             or not re.fullmatch(r'gsk_[A-Za-z0-9_-]{20,256}',config['GROQ_API_KEY'])):
         raise ValueError('configuracao_nuvem_incompleta: GROQ_API_KEY inválida')
@@ -74,6 +77,7 @@ def criar_servico(config,embedding=None,reranker=None,*,carregar_modelos=None):
     if not langfuse.auth_check(): raise ValueError('servico_nuvem_indisponivel: Langfuse')
     store=historico_postgres(config['DATABASE_URL'],certificado=ca)
     observer=ObservadorLangfuse(langfuse)
+    gold=ContratosDatabricks(config) if 'DATABRICKS_HOST' in config else None
     def factory(identity):
         modelo,ranking=carregar_modelos() if carregar_modelos else (embedding,reranker)
         search=BuscaSemantica(ROOT/'output/pdf/regras_credito_v1.pdf',backend=modelo,
@@ -85,7 +89,8 @@ def criar_servico(config,embedding=None,reranker=None,*,carregar_modelos=None):
         else:
             backend=Gemini(**argumentos)
         return Conversa(backend=backend,
-                        recuperador=search,metodo_busca='hibrida',observador=observer)
+                        recuperador=search,metodo_busca='hibrida',observador=observer,
+                        contratos_gold=gold if identity['workspace']==config.get('DATABRICKS_PILOT_WORKSPACE') else None)
     old=config.get('SESSION_SECRET_PREVIOUS')
     return ServicoConversa(store,factory,config['SESSION_SECRET'].encode(),
                            chave_anterior=old.encode() if old is not None else None)

@@ -475,7 +475,7 @@ def conferir_analise(pergunta, mensagem, evidencias):
         fatos = resumo_over(linhas[0])
         return (f"Em {mes(filtros['referencia'])}{recorte}, {fatos['contratos_over']} dos "
                 f"{fatos['contratos_carteira']} contratos estavam em Over{filtros['limiar']}. "
-                f"Eles somavam {fatos['saldo_over']} em saldo principal, ou {fatos['taxa_over']} dos "
+                f"Eles somavam {fatos['saldo_over']} de saldo em Over{filtros['limiar']}, ou {fatos['taxa_over']} dos "
                 f"{fatos['saldo_carteira']} da carteira.")
     if operacao == 'serie_over' and (executivo or pedido_saldos(pergunta)):
         return sintese_serie(resultado, recorte, executivo) or mensagem
