@@ -43,7 +43,7 @@ class ContratosDatabricks:
 
     def contar(self):
         token = self._post('/oidc/v1/token',
-                           urlencode({'grant_type':'client_credentials','scope':'all-apis'}).encode(),
+                           urlencode({'grant_type':'client_credentials','scope':'sql:restricted-query'}).encode(),
                            {'Authorization':'Basic ' + self._basic,
                             'Content-Type':'application/x-www-form-urlencoded'}, 5)['access_token']
         corpo = {'warehouse_id': self.warehouse, 'statement': SQL,
