@@ -17,7 +17,7 @@ from assistente.graficos import grafico_over,comparar_publicos
 from assistente.analise import (conferir_analise, continuar_contribuicao, evolucao,
                                 continuacao_analitica, impacto_contribuicao, pontos_atencao,
                                 sintese_publicos, sintese_serie, planejar_serie, mes, numero,
-                                explicar_taxa_e_saldo, resumo_comparacao, comparar_por_produto,
+                                explicar_taxa_e_saldo, resumo_comparacao, comparar_por_produto, resumo_concessoes,
                                 pedido_executivo, pedido_saldos, resumo_contribuicao, resumo_over)
 from assistente.observabilidade import ObservadorLocal
 from assistente.guardrails import associacoes_conferidas,percentuais
@@ -227,6 +227,8 @@ def resposta_calculada(tipo, ids, evidencias):
         publico=dados['filtros'].get('publico')
         texto=sintese_serie(dados, f' ({publico})' if publico else '', tipo=='diagnostico')
         resposta['grafico']={'evidencia_id':ids[0]}
+    elif tipo=='concessoes':
+        texto=resumo_concessoes(dados)
     elif tipo=='efeito_saldos':
         texto=explicar_taxa_e_saldo(dados['linhas'])
     elif tipo=='comparacao':

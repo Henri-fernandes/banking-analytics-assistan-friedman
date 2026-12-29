@@ -1,5 +1,6 @@
 """Conferência dos recortes de Over e projeção de fatos para a conversa."""
 from calendar import monthrange
+from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 import re
 import unicodedata
@@ -207,9 +208,51 @@ def comparar_por_produto(pergunta, consultas, produtos):
     ]
 
 
+def proximo_mes_de_concessoes(texto, consulta):
+    if not re.fullmatch(r'(?:e )?(?:no|para o) (?:m[eê]s seguinte|pr[oó]ximo m[eê]s)', texto):
+        return None
+    filtros = consulta['filtros']
+    if set(filtros) != {'inicio','fim'}:
+        return None
+    try:
+        inicio, fim = (date.fromisoformat(filtros[k]) for k in ('inicio','fim'))
+    except ValueError:
+        return None
+    if (inicio != fim.replace(day=1)
+            or fim.day != monthrange(fim.year, fim.month)[1]):
+        return None
+    ano, mes_seguinte = divmod(inicio.year * 12 + inicio.month, 12)
+    mes_seguinte += 1
+    if ano > 9999:
+        return None
+    primeiro = date(ano, mes_seguinte, 1)
+    ultimo = primeiro.replace(day=monthrange(ano, mes_seguinte)[1])
+    return 'concessoes', [{'ferramenta':'concessoes','filtros':{
+        'inicio':primeiro.isoformat(), 'fim':ultimo.isoformat()}}]
+
+
+def resumo_concessoes(dados):
+    filtros = dados['filtros']
+    inicio, fim = (filtros.get(k) for k in ('inicio','fim'))
+    periodo = f'De {mes(inicio, fim)} a {mes(fim)}' if inicio and fim else 'No período consultado'
+    if inicio and fim and inicio[:7] == fim[:7]:
+        periodo = f'Em {mes(fim)}'
+    linhas = []
+    for r in dados['linhas']:
+        origem = {'NOVA':'Nova concessão','RENEGOCIACAO':'Renegociação'}.get(r['tipo_origem'],r['tipo_origem'])
+        quantidade = r['contratos']
+        contratos = 'contrato' if quantidade == 1 else 'contratos'
+        linhas.append(f"- {origem} — {quantidade} {contratos}, "
+                      f"{reais(r['principal_contratado_centavos'])} de principal contratado "
+                      f"e {reais(r['desembolso_novo_centavos'])} de desembolso novo.")
+    return f'{periodo}, os volumes por origem foram:\n\n' + '\n'.join(linhas)
+
+
 def continuacao_analitica(pergunta, consultas):
     """Retorna somente operações com escopo definido pela última resposta citada."""
     texto = pergunta.lower().strip().rstrip('?.!')
+    if len(consultas) == 1 and consultas[0]['ferramenta'] == 'concessoes':
+        return proximo_mes_de_concessoes(texto, consultas[0])
     if len(consultas) == 1 and consultas[0]['ferramenta'] == 'contribuicao_over':
         if re.fullmatch(r'qual (?:público|grupo) teve (?:o )?maior impacto(?: na (?:deterioração|alta|queda) da carteira(?: consolidada)?)?', texto):
             return 'impacto', consultas
@@ -308,9 +351,18 @@ def resumo_comparacao(fontes):
         publico = dados.get('nome_produto') or dados['filtros']['publico']
         linhas = dados['linhas']
         referencia = max(r['referencia'] for r in linhas)
-        valores = [f"Over{r['limiar']} em {numero(r['taxa_percentual'])}%"
-                   for r in sorted(linhas, key=lambda r: r['limiar'])
-                   if r['referencia'] == referencia and r['taxa_percentual'] is not None]
+        valores = []
+        for limiar in sorted({r['limiar'] for r in linhas}):
+            pontos = sorted((r['referencia'], r['taxa_percentual']) for r in linhas
+                            if r['limiar'] == limiar)
+            ultimo = pontos[-1][1]
+            if ultimo is None:
+                continue
+            primeiro_dia, primeiro = pontos[0]
+            valor = f"Over{limiar} em {numero(ultimo)}%"
+            if primeiro_dia != referencia and primeiro is not None:
+                valor += f" (em {mes(primeiro_dia)}, {numero(primeiro)}%)"
+            valores.append(valor)
         if not valores:
             return None
         textos.append(f"Em {mes(referencia)}, {publico} fechou com " + ', '.join(valores) + '.')
@@ -413,6 +465,9 @@ def conferir_analise(pergunta, mensagem, evidencias):
     linhas = resultado['linhas']
     recorte = ' '.join(str(filtros[k]) for k in ('publico','filial') if filtros.get(k))
     recorte = f' ({recorte})' if recorte else ''
+    if (operacao == 'concessoes'
+            and re.search(r'volumes? contratad|principal contratado|desembolso', pergunta, re.I)):
+        return resumo_concessoes(resultado)
     if (operacao == 'over' and 'contratos_over' in linhas[0]
             and re.search(r'saldo|reais|R\$', pergunta, re.I)
             and re.search(r'quant(?:os|idade)|número de contratos', pergunta, re.I)
@@ -420,7 +475,7 @@ def conferir_analise(pergunta, mensagem, evidencias):
         fatos = resumo_over(linhas[0])
         return (f"Em {mes(filtros['referencia'])}{recorte}, {fatos['contratos_over']} dos "
                 f"{fatos['contratos_carteira']} contratos estavam em Over{filtros['limiar']}. "
-                f"Eles somavam {fatos['saldo_over']}, ou {fatos['taxa_over']} dos "
+                f"Eles somavam {fatos['saldo_over']} em saldo principal, ou {fatos['taxa_over']} dos "
                 f"{fatos['saldo_carteira']} da carteira.")
     if operacao == 'serie_over' and (executivo or pedido_saldos(pergunta)):
         return sintese_serie(resultado, recorte, executivo) or mensagem

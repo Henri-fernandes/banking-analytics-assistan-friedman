@@ -4,7 +4,7 @@ function validarGrafico(data){
   if(!data||!['linhas','colunas'].includes(data.tipo)||typeof data.titulo!=='string'||!Array.isArray(data.series)||!data.series.length||data.series.length>6)return null;
   let dates=null;
   for(const serie of data.series){
-    if(!serie||!/^Over\d+(?: · (?:PF|PJ))?$/.test(serie.nome)||!Array.isArray(serie.pontos)||!serie.pontos.length||serie.pontos.length>36)return null;
+    if(!serie||typeof serie.nome!=='string'||!/^Over\d+(?: · [\p{L}\p{M}\d ()/-]{1,80})?$/u.test(serie.nome)||!Array.isArray(serie.pontos)||!serie.pontos.length||serie.pontos.length>36)return null;
     const refs=[];
     for(const point of serie.pontos){
       if(!point||typeof point.referencia!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(point.referencia))return null;
