@@ -19,5 +19,6 @@ def fontes_publicas(evidencias):
             result.append({'tipo':'dados','fonte':Path(output['fonte']).name,'versao_fonte':version,
                 'indicador':evidence['argumentos']['ferramenta'],'status':output['status'],
                 'recorte':{k:v for k,v in filters.items() if k in {
-                    'referencia','inicio','fim','publico','filial','limiar','limiares','mob','safras'}}})
+                    'referencia','inicio','fim','publico','filial','limiar','limiares','mob','safras'}},
+                **({'produto':output['nome_produto']} if output.get('nome_produto') else {})})
     return result

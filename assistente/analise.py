@@ -176,6 +176,37 @@ def planejar_serie(pergunta, referencias):
     return tipo, [{'ferramenta':'serie_over','filtros':filtros}]
 
 
+def comparar_por_produto(pergunta, consultas, produtos):
+    texto = pergunta.lower().strip().rstrip('?.!')
+    if not re.fullmatch(r'(?:agora\s+)?(?:(?:por|pelo|por cada)\s+tipo de cr[ée]dito|'
+                        r'(?:(?:faça|mostre)\s+(?:o|um)\s+comparativo|compare)\s+'
+                        r'(?:de\s+)?(?:entre\s+)?(?:esses|os)\s+tipos de cr[ée]dito)', texto):
+        return None
+    if not consultas or any(c['ferramenta'] not in ('over','serie_over') for c in consultas):
+        return None
+    filtros = [c['filtros'] for c in consultas]
+    def serie(filtro):
+        referencia = filtro.get('referencia')
+        return dict(inicio=filtro.get('inicio', referencia), fim=filtro.get('fim', referencia),
+                    limiares=filtro.get('limiares', [filtro.get('limiar')]),
+                    **({'filial':filtro['filial']} if filtro.get('filial') else {}))
+    base = serie(filtros[0])
+    if any(serie(f) != base for f in filtros) or not base['inicio'] or not base['fim']:
+        return None
+    publicos = {f.get('publico') for f in filtros}
+    publico = next(iter(publicos)) if len(publicos)==1 else None
+    codigos = {f['produto'] for f in filtros if f.get('produto')}
+    elegiveis = [p['codigo'] for p in produtos
+                 if (not publico or p['publico']==publico) and (not codigos or p['codigo'] in codigos)]
+    if len(elegiveis)!=2:
+        return None
+    if publico:
+        base['publico']=publico
+    return 'comparacao', [
+        {'ferramenta':'serie_over','filtros':{**base,'produto':codigo}} for codigo in elegiveis
+    ]
+
+
 def continuacao_analitica(pergunta, consultas):
     """Retorna somente operações com escopo definido pela última resposta citada."""
     texto = pergunta.lower().strip().rstrip('?.!')
@@ -274,7 +305,7 @@ def resumo_comparacao(fontes):
     textos = []
     for fonte in fontes:
         dados = fonte['resultado']
-        publico = dados['filtros']['publico']
+        publico = dados.get('nome_produto') or dados['filtros']['publico']
         linhas = dados['linhas']
         referencia = max(r['referencia'] for r in linhas)
         valores = [f"Over{r['limiar']} em {numero(r['taxa_percentual'])}%"

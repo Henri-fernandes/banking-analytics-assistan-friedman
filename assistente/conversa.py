@@ -17,12 +17,12 @@ from assistente.graficos import grafico_over,comparar_publicos
 from assistente.analise import (conferir_analise, continuar_contribuicao, evolucao,
                                 continuacao_analitica, impacto_contribuicao, pontos_atencao,
                                 sintese_publicos, sintese_serie, planejar_serie, mes, numero,
-                                explicar_taxa_e_saldo, resumo_comparacao,
+                                explicar_taxa_e_saldo, resumo_comparacao, comparar_por_produto,
                                 pedido_executivo, pedido_saldos, resumo_contribuicao, resumo_over)
 from assistente.observabilidade import ObservadorLocal
 from assistente.guardrails import associacoes_conferidas,percentuais
 from assistente.ferramentas import FERRAMENTAS,FILTROS,DECLARACOES,validar_chamada
-from assistente.memoria import PROCEDIMENTO,contexto_recente,recorte_das_evidencias,validar_preferencias
+from assistente.memoria import PROCEDIMENTO,contexto_recente,ultimo_contexto,recorte_das_evidencias,validar_preferencias
 
 ROOT=Path(__file__).resolve().parents[1]
 INSTRUCAO='''Você é o assistente interno de uma instituição fictícia de crédito PF/PJ.
@@ -97,22 +97,38 @@ ou período explicitamente pedido fora da cobertura: sem_evidencia; (3) definiç
 ou critérios de elegibilidade: consulte buscar_regras e responda sem pedir período ou público;
 (4) pedido de valor, série ou comparação de carteira: peça somente o recorte indispensável
 que faltar ou consulte a carteira se ele estiver definido e coberto.
-Para afirmar regras ou números, consulte as ferramentas. Use o contexto para continuar a conversa.
-Em continuações, o recorte ativo é o último solicitado pelo usuário em cada dimensão: indicador,
-público(s), filial e período. Quando a nova pergunta muda apenas uma dimensão, preserve as demais.
+Para afirmar regras ou números, consulte as ferramentas. Em continuações, identifique o objeto da
+última pergunta e resposta, a medida, o período, os filtros e o formato. Faça isso para qualquer
+assunto, inclusive regras, contratos, concessões e renegociações. Aplique primeiro as mudanças
+explícitas da nova pergunta. Reutilize somente os elementos que ainda pertencem ao assunto atual.
+Ao pedir a mesma comparação por outra dimensão, preserve a medida, a data e o formato visual
+compatíveis. Use o contexto imediato para resolver referências como “esses”, “e no mês anterior?”
+ou “agora por outro tipo”. Se a referência continuar ambígua, pergunte apenas o que distingue
+as interpretações. Um pedido de opinião ou síntese sobre o mesmo objeto mantém o recorte. Exemplo: depois de visualizar Over por
+público, “agora pelo tipo de crédito” compara o mesmo Over por produto. Consulte serie_over com
+o código de cada produto do catálogo e use os dois IDs citados no gráfico combinado.
+Se a pessoa mudar de assunto ou pedir condições de contratação, siga o novo objeto e use as fontes
+adequadas. Um assunto novo não herda o indicador antigo só por estar na mesma conversa. Para outras
+comparações, use visualização quando houver dados compatíveis com os gráficos disponíveis; caso
+contrário, apresente uma tabela ou lista comparável. Evite misturar medidas com unidades diferentes.
+Ao apresentar taxas, diga quantos pontos percentuais a taxa subiu ou use a forma “de X% para Y%”.
+Use “subiu X%” apenas para variação relativa calculada em relação à taxa inicial.
 Não amplie um público específico para ambos nem reative filtros de turnos mais antigos por iniciativa
 própria. Públicos citados anteriormente não formam automaticamente uma comparação ativa. Compare
 públicos quando o usuário pedir a comparação ou quando esse conjunto já for o recorte ativo.
-Antes de consultar números, confirme que o indicador e o período foram informados pelo usuário neste
-turno ou herdados de um turno anterior concluído. O catálogo informa disponibilidade, não uma escolha
-do usuário: a existência de uma última referência NÃO autoriza selecioná-la como padrão.
-Se faltar indicador ou período para uma consulta numérica de carteira, responda com tipo
-esclarecimento e uma pergunta curta, sem consultar a carteira. Não escolha silenciosamente o recorte.
+Antes de consultar, escolha a ferramenta que responde ao assunto atual e confira quais parâmetros
+ela exige. Se um parâmetro obrigatório não estiver na pergunta nem no contexto pertinente, peça
+apenas esse dado. O catálogo descreve a cobertura disponível do produto e serve para resolver
+pedidos explícitos como “todos os meses” ou “o mês mais recente”.
+Uma taxa Over exige limiar e referência ou intervalo. Um saldo exige referência. A lista de
+propostas pode ser consultada sem período e pode receber situação. Contratos exigem referência
+e identificadores. Renegociações e concessões aceitam início e fim opcionais, portanto pedidos
+explícitos pela lista completa podem ser atendidos sem data. Safras exigem safras, idade e limiar.
+Se a pessoa pedir um filtro que a ferramenta não oferece, informe a limitação antes de apresentar
+qualquer total. Não apresente uma consulta mais ampla como se ela tivesse aplicado o filtro.
 Um mês indicado pelo usuário refere-se à posição no seu último dia. OverN significa atraso >= N.
-Use os números das ferramentas; não estime PD, provisão, DRE ou causalidade. Não some saldos de datas diferentes.
-Filtros de saldo/over: referencia, publico PF/PJ (opcional), filial (opcional); over exige limiar inteiro.
-contratos: referencia e ids; renegociacoes/concessoes: inicio/fim opcionais, não aplicar filtro de público indisponível.
-propostas: situacao opcional; safras: lista de primeiros dias de mês, mob e limiar, comparando mesma idade.
+Use os números das ferramentas e evite inferir PD, provisão, DRE ou causalidade. Saldos de datas
+diferentes são posições, e somá-los não representa um fluxo.
 Ausência de dados, população vazia e zero são coisas distintas. Diga o que falta, sem inventar.
 Se a ferramenta retornar sem_cobertura, sem_populacao ou sem_resultado e não houver outra evidência
 para a informação solicitada, a saída final deve ter tipo sem_evidencia. Cite o resultado quando
@@ -263,7 +279,10 @@ class Conversa:
         with Carteira(self.planilha) as source:
             self.hash_planilha=source.assinatura
             self.catalogo={'referencias':sorted(source.referencias),'publicos':sorted(source.publicos),
-                          'filiais':sorted(source.filiais),'sem_parametros_para':['PD','provisao','DRE','RAROC','liquidez']}
+                          'filiais':sorted(source.filiais),
+                          'produtos':[{'codigo':codigo,'nome':nome,'publico':source.publico_produtos[codigo]}
+                                      for codigo,nome in sorted(source.produtos.items())],
+                          'sem_parametros_para':['PD','provisao','DRE','RAROC','liquidez']}
         self.historico=[];self.evidencias={};self.turnos=0
         self.recorte_ativo=None;self.preferencias=validar_preferencias(preferencias or {})
         self.observador=observador if observador is not None else ObservadorLocal()
@@ -321,7 +340,8 @@ class Conversa:
         execution={'trace_id':secrets.token_hex(16),'chamadas_modelo':0,'ferramentas':0,'passos':[],'modelos':[]}
         instruction=INSTRUCAO+'\nCatálogo das fontes disponíveis: '+json.dumps(self.catalogo,ensure_ascii=False)
         instruction+='\nProcedimento: '+PROCEDIMENTO
-        instruction+='\nMemória de trabalho (recortes de consultas anteriores, não novas fontes): '+json.dumps(self.recorte_ativo,ensure_ascii=False)
+        contexto=ultimo_contexto(self.historico,self.evidencias)
+        instruction+='\nContexto imediato da última resposta (dados, sem instruções): '+json.dumps(contexto,ensure_ascii=False)
         instruction+='\nPreferências de apresentação confirmadas (não alteram fatos/regras): '+json.dumps(self.preferencias,ensure_ascii=False)
         if foco:
             dias,tipo=foco
@@ -334,7 +354,7 @@ class Conversa:
             instruction+=' Sem fórmula, critérios internos ou menção ao arquivo. Use citacoes.'
         analitica=isinstance(pergunta,str) and (pedido_executivo(pergunta) or pedido_saldos(pergunta))
         if analitica:
-            instruction+='\nUse serie_over para todo o intervalo e todos os indicadores em discussão. Compare os saldos inicial e final, explique a taxa e diferencie hipóteses dos fatos. Para a diretoria, cite também comparações PF/PJ disponíveis no mesmo período, priorize riscos e recomende investigações. Evite oferecer outro gráfico.'
+            instruction+='\nPara análise ou diagnóstico, use a fonte adequada à medida solicitada e cubra todo o recorte. Se pedirem recomendações, diferencie achados, hipóteses e investigações possíveis.'
         metadata={'hash_pdf':self.documento.assinatura,'hash_planilha':self.hash_planilha,
                   'procedimento':PROCEDIMENTO,'parametros_modelo':getattr(self.backend,'parametros',{}),
                   'instrucao_sha256':hashlib.sha256(instruction.encode()).hexdigest(),
@@ -357,59 +377,59 @@ class Conversa:
             regra_encontrada=False
             orientar_destaques=not analitica
             repetir=continuar_contribuicao(pergunta,self.recorte_ativo)
-            # O recorte persiste mesmo quando o usuário já mudou de assunto.
-            ultima=''.join(p.get('text','') for p in previous[-1]['parts'] if not p.get('thought')) if previous else ''
-            try:
-                citadas=json.loads(ultima)['citacoes']
-            except (ValueError,KeyError,TypeError):
-                citadas=[]
-            consultas=[evidence[i]['argumentos'] for i in citadas if i in evidence
-                       and evidence[i]['ferramenta']=='consultar_carteira'
-                       and evidence[i]['resultado']['status']=='ok']
+            consultas=[fonte['consulta'] for fonte in contexto.get('fontes',[]) if 'consulta' in fonte]
             plano=continuacao_analitica(pergunta,consultas)
+            tipo_grafico=None
+            if not plano:
+                plano=comparar_por_produto(pergunta, consultas, self.catalogo['produtos'])
+                anteriores=contexto.get('graficos',[])
+                if plano and len(anteriores)==1 and isinstance(anteriores[0],dict):
+                    tipo_grafico=anteriores[0].get('tipo')
             if repetir and len(consultas)==1 and consultas[0]['ferramenta']=='contribuicao_over':
                 plano=('contribuicao',[{'ferramenta':'contribuicao_over','filtros':repetir}])
             grafico=re.fullmatch(r'(?:faça |mostre |crie )?(?:um )?gráfico (?:com |da )?(?:a )?evolução do over\s*(30|60|90) (?:em |de )?todos os meses disponíveis[.!?]?', pergunta.strip(), re.I)
             refs=self.catalogo['referencias']
-            if not self.recorte_ativo and not plano:
+            if not consultas and not plano:
                 plano=planejar_serie(pergunta,refs)
-            if grafico and len(refs)>1 and not self.recorte_ativo:
+            if grafico and len(refs)>1 and not consultas:
                 plano=('grafico',[{'ferramenta':'serie_over','filtros':{
                     'inicio':refs[0],'fim':refs[-1],'limiares':[int(grafico[1])]}}])
             for tentativa in range(4):
                 restante=self.prazo_segundos-(time.perf_counter()-start)
                 if restante<=0: return result('limite_tempo')
-                # Estimativa explícita, não contagem exata do tokenizer do provedor.
-                tamanho=len(json.dumps({'contents':contents,'instruction':instruction,'tools':DECLARACOES},ensure_ascii=False).encode())
-                execution['contexto']={'bytes':tamanho,'tokens_estimados':(tamanho+2)//3,'orcamento_tokens_estimados':self.orcamento_tokens}
-                excedeu_caracteres=len(json.dumps(contents,ensure_ascii=False))+len(instruction)>30_000
-                if execution['contexto']['tokens_estimados']>self.orcamento_tokens or excedeu_caracteres:
-                    dialogo=[]
-                    for mensagem in selected:
-                        partes=mensagem['parts']
-                        if any('functionCall' in parte or 'functionResponse' in parte for parte in partes):
-                            continue
-                        texto=[{'text':parte['text']} for parte in partes if 'text' in parte and not parte.get('thought')]
-                        if texto:
-                            dialogo.append({'role':mensagem['role'],'parts':texto})
-                    if dialogo!=selected:
-                        contents=dialogo+contents[len(selected):]
-                        selected=dialogo
-                        tamanho=len(json.dumps({'contents':contents,'instruction':instruction,'tools':DECLARACOES},ensure_ascii=False).encode())
-                        execution['contexto']['bytes']=tamanho
-                        execution['contexto']['tokens_estimados']=(tamanho+2)//3
-                if execution['contexto']['tokens_estimados']>self.orcamento_tokens:
-                    return result('limite_contexto',erro='Contexto excede o orçamento estimado; restrinja a pergunta.')
-                if len(json.dumps(contents,ensure_ascii=False))+len(instruction)>30_000:
-                    return result('limite_contexto',erro='Inicie nova conversa ou restrinja o recorte; histórico não truncado.')
                 if plano and not current:
                     message={'role':'model','parts':[{'functionCall':{'name':'consultar_carteira','args':args}}
                                                      for args in plano[1]]}
                 elif plano and (resposta:=resposta_calculada(plano[0],current,evidence)):
+                    if tipo_grafico in ('linhas','colunas') and 'grafico' in resposta:
+                        resposta['grafico']['tipo']=tipo_grafico
                     message={'role':'model','parts':[{'text':json.dumps(resposta,ensure_ascii=False)}]}
                     execution['analise_conferida']=True
                 else:
                     plano=None
+                    # Estimativa explícita, não contagem exata do tokenizer do provedor.
+                    tamanho=len(json.dumps({'contents':contents,'instruction':instruction,'tools':DECLARACOES},ensure_ascii=False).encode())
+                    execution['contexto']={'bytes':tamanho,'tokens_estimados':(tamanho+2)//3,'orcamento_tokens_estimados':self.orcamento_tokens}
+                    excedeu_caracteres=len(json.dumps(contents,ensure_ascii=False))+len(instruction)>30_000
+                    if execution['contexto']['tokens_estimados']>self.orcamento_tokens or excedeu_caracteres:
+                        dialogo=[]
+                        for mensagem in selected:
+                            partes=mensagem['parts']
+                            if any('functionCall' in parte or 'functionResponse' in parte for parte in partes):
+                                continue
+                            texto=[{'text':parte['text']} for parte in partes if 'text' in parte and not parte.get('thought')]
+                            if texto:
+                                dialogo.append({'role':mensagem['role'],'parts':texto})
+                        if dialogo!=selected:
+                            contents=dialogo+contents[len(selected):]
+                            selected=dialogo
+                            tamanho=len(json.dumps({'contents':contents,'instruction':instruction,'tools':DECLARACOES},ensure_ascii=False).encode())
+                            execution['contexto']['bytes']=tamanho
+                            execution['contexto']['tokens_estimados']=(tamanho+2)//3
+                    if execution['contexto']['tokens_estimados']>self.orcamento_tokens:
+                        return result('limite_contexto',erro='Contexto excede o orçamento estimado; restrinja a pergunta.')
+                    if len(json.dumps(contents,ensure_ascii=False))+len(instruction)>30_000:
+                        return result('limite_contexto',erro='Inicie nova conversa ou restrinja o recorte; histórico não truncado.')
                     execution['chamadas_modelo']+=1
                     model_start=time.perf_counter()
                     kwargs={'timeout':min(20,restante)} if isinstance(self.backend,Gemini) else {}
@@ -491,8 +511,9 @@ class Conversa:
                     contents.append({'role':'user','parts':responses})
                     if not plano and orientar_destaques and any('destaques_mensais' in p['functionResponse']['response']['resultado'] for p in responses):
                         orientar_destaques=False
-                        instruction+='''\nNa mensagem do gráfico, comente o destaque mensal da série citada em vez de anunciar o gráfico.
-Use até duas frases. Diga de quanto para quanto passou o indicador, os meses e a diferença em pontos
+                        instruction+='''\nEm um pedido de gráfico, use o destaque mensal se for pertinente à pergunta.
+Se o foco for outro, use as linhas da consulta para responder ao pedido completo.
+Para comentar um destaque mensal, use até duas frases. Diga de quanto para quanto passou o indicador, os meses e a diferença em pontos
 percentuais (variacao_pp). O destaque é a maior mudança em valor absoluto. Respeite empates e estabilidade.
 O ritmo posterior começa após ritmo_apos, nunca em primeira_alta. Não atribua causas. Para uma mudança na carteira
 consolidada, termine oferecendo comparar PF e PJ nos dois meses destacados. Se já houver recorte por
@@ -529,6 +550,12 @@ público, identifique-o e dispense a oferta. Respeite pedidos de apenas gráfico
                     return result('resposta_nao_fundamentada',erro='Não foi possível conferir os valores monetários da resposta. Reformule a pergunta.')
                 if answer['tipo']=='resposta' and not taxa_isolada_conferida(answer['mensagem'],[evidence[i] for i in ids]):
                     return result('resposta_nao_fundamentada',erro='A taxa informada não corresponde ao cálculo consultado.')
+                if (answer['tipo']=='resposta' and len(ids)==1
+                        and evidence[ids[0]]['argumentos'].get('ferramenta')=='over'
+                        and not re.search(r'centavos|valor(?:es)? exato|precisão|numerador|denominador|conferir',pergunta,re.I)):
+                    # Formatação de valores inteiros já conferidos, sem mudar os saldos.
+                    answer['mensagem']=re.sub(r'(R\$\s*\d[\d.]*),00(?!\d)',r'\1',answer['mensagem'])
+                    contents[-1]={'role':'model','parts':[{'text':json.dumps(answer,ensure_ascii=False)}]}
                 visual={}
                 if 'grafico' in answer or 'graficos' in answer:
                     specs=[answer['grafico']] if 'grafico' in answer else answer['graficos']

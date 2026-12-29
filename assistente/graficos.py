@@ -65,11 +65,24 @@ def grafico_over(evidence,tipo=None):
 def comparar_publicos(evidences,tipo=None):
     if len(evidences)!=2: raise ValueError('resposta_nao_fundamentada: comparação exige duas fontes')
     charts=[grafico_over(e,tipo) for e in evidences]
-    if {g['publico'] for g in charts}!={'PF','PJ'} or charts[0]['filial']!=charts[1]['filial']:
-        raise ValueError('resposta_nao_fundamentada: públicos ou filiais incompatíveis')
+    produtos=[e['resultado'].get('nome_produto') for e in evidences]
+    if charts[0]['filial']!=charts[1]['filial']:
+        raise ValueError('resposta_nao_fundamentada: filiais incompatíveis')
+    if any(produtos):
+        filtros=[e['resultado']['filtros'] for e in evidences]
+        if not all(produtos) or filtros[0].get('produto')==filtros[1].get('produto') or filtros[0].get('publico')!=filtros[1].get('publico'):
+            raise ValueError('resposta_nao_fundamentada: produtos ou públicos incompatíveis')
+        titulo='Comparação dos indicadores Over por tipo de crédito'
+    else:
+        if {g['publico'] for g in charts}!={'PF','PJ'}:
+            raise ValueError('resposta_nao_fundamentada: públicos incompatíveis')
+        charts.sort(key=lambda g:g['publico'])
+        produtos=[g['publico'] for g in charts]
+        titulo='Comparação dos indicadores Over por público'
     signature=lambda g:[(s['nome'],[p['referencia'] for p in s['pontos']]) for s in g['series']]
     if signature(charts[0])!=signature(charts[1]) or sum(len(g['series']) for g in charts)>6:
         raise ValueError('resposta_nao_fundamentada: comparação exige os mesmos indicadores e datas')
-    charts.sort(key=lambda g:g['publico'])
-    return {**charts[0],'titulo':'Comparação dos indicadores Over por público','publico':'PF e PJ',
-            'series':[{**s,'nome':s['nome']+' · '+g['publico']} for g in charts for s in g['series']]}
+    publico=charts[0]['publico'] if charts[0]['publico']==charts[1]['publico'] else 'PF e PJ'
+    return {**charts[0],'titulo':titulo,'publico':publico,
+            'series':[{**s,'nome':s['nome']+' · '+rotulo}
+                      for g,rotulo in zip(charts,produtos) for s in g['series']]}

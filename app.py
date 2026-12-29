@@ -1,6 +1,8 @@
 """Entrypoint Streamlit; o servidor HTTP local não é iniciado na nuvem."""
 import hashlib
 import json
+import re
+import subprocess
 from base64 import b64encode
 from pathlib import Path
 
@@ -67,6 +69,20 @@ def renderizar_login():
         st.button('Entrar com Google', on_click=st.login, width='stretch')
 
 
+def commit_implantado(raiz):
+    if not (raiz / '.git').exists():
+        return None
+    try:
+        resultado = subprocess.run(
+            ['git', '-C', str(raiz), 'rev-parse', '--verify', 'HEAD'],
+            capture_output=True, text=True, timeout=2, check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    commit = resultado.stdout.strip()
+    return commit[:7] if re.fullmatch(r'[0-9a-f]{40}', commit) else None
+
+
 def main():
     configurar_pagina()
     try: config=dict(st.secrets['friedman']);policy=dict(st.secrets['autorizacao'])
@@ -97,8 +113,10 @@ def main():
     fingerprint=hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest()
     try: backend=servico(fingerprint,config)
     except Exception: st.error('Não foi possível validar os serviços da implantação. Confira a configuração no servidor.');st.stop()
-    with st.container(key='friedman_acesso'):
+    with st.container(key='friedman_acesso', horizontal=True, vertical_alignment='center'):
         st.button('Sair',on_click=st.logout)
+        commit = commit_implantado(Path(__file__).resolve().parent)
+        st.caption(f'Commit {commit}' if commit else 'Versão não confirmada')
     renderizar(backend,identity)
 
 

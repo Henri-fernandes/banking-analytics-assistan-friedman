@@ -84,6 +84,8 @@ class Carteira:
             if book is not None: book.close()
         self.referencias={r['referencia'] for r in self._tables['posicoes']}
         self.publicos={'PF','PJ'}
+        self.produtos={r['produto_id']:r['nome'] for r in self._tables['produtos']}
+        self.publico_produtos={r['produto_id']:r['publico'] for r in self._tables['produtos']}
         self.filiais={r['filial_id'] for r in self._tables['clientes']}
         self.ids={r['contrato_id'] for r in self._tables['contratos']}
 
@@ -146,7 +148,7 @@ class Carteira:
             if ferramenta=='contribuicao_over':
                 return self._contribuicao_over(result)
             if ferramenta not in ('saldo','over','serie_over','contratos','renegociacoes','concessoes','propostas','safras'): return result
-            allowed={'inicio','fim','publico','filial','limiares'} if ferramenta=='serie_over' else {'referencia','publico','filial','limiar'} if ferramenta in ('saldo','over') else {'referencia','ids'} if ferramenta=='contratos' else {'inicio','fim'} if ferramenta in ('renegociacoes','concessoes') else {'situacao'} if ferramenta=='propostas' else {'safras','mob','limiar'}
+            allowed={'inicio','fim','publico','filial','limiares','produto'} if ferramenta=='serie_over' else {'referencia','publico','filial','limiar'} if ferramenta in ('saldo','over') else {'referencia','ids'} if ferramenta=='contratos' else {'inicio','fim'} if ferramenta in ('renegociacoes','concessoes') else {'situacao'} if ferramenta=='propostas' else {'safras','mob','limiar'}
             if set(filtros)-allowed: return result
             if ferramenta in ('saldo','over','contratos'):
                 p['referencia']=iso(filtros.get('referencia'))
@@ -158,6 +160,12 @@ class Carteira:
                 if type(filtros.get('limiar')) is not int or not 0<=filtros['limiar']<=3650000: return result
                 p['limiar']=filtros['limiar']
             if ferramenta=='serie_over':
+                produto=filtros.get('produto')
+                if produto is not None and produto not in self.produtos:
+                    return result
+                p['produto']=produto
+                if produto is not None:
+                    result['nome_produto']=self.produtos[produto]
                 p['inicio']=iso(filtros.get('inicio'));p['fim']=iso(filtros.get('fim',max(self.referencias)))
                 limits=filtros.get('limiares')
                 if p['inicio']>p['fim'] or not isinstance(limits,list) or not 1<=len(limits)<=5:
@@ -180,6 +188,7 @@ SUM(saldo_principal_centavos) AS denominador_centavos,
 SUM(CASE WHEN dias_atraso>=limiar THEN saldo_principal_centavos ELSE 0 END) AS numerador_centavos
 FROM posicoes CROSS JOIN limiares WHERE referencia BETWEEN :inicio AND :fim
 AND (:publico IS NULL OR publico=:publico) AND (:filial IS NULL OR filial_id=:filial)
+AND (:produto IS NULL OR produto_id=:produto)
 GROUP BY referencia,limiar ORDER BY referencia,limiar'''
             elif ferramenta=='saldo':
                 sql=f'SELECT SUM(saldo_principal_centavos) AS saldo_principal_centavos, SUM(juros_vencidos_pendentes_centavos) AS juros_vencidos_pendentes_centavos, SUM(saldo_devedor_centavos) AS saldo_devedor_centavos FROM posicoes WHERE {where}'

@@ -75,7 +75,10 @@ function mostrar(papel,texto,grafico,graficos,fontes){
         (Array.isArray(fonte.paginas)?' · páginas '+fonte.paginas.join(', '):'')+
         (fonte.recorte?.referencia?' · '+fonte.recorte.referencia:'')+
         (fonte.recorte?.inicio&&fonte.recorte?.fim?' · '+fonte.recorte.inicio+' a '+fonte.recorte.fim:'')+
-        (fonte.recorte?.publico?' · '+fonte.recorte.publico:'')+
+        (fonte.produto?' · '+fonte.produto+(fonte.recorte?.publico?' · '+fonte.recorte.publico:''):
+          fonte.recorte?.publico?' · '+fonte.recorte.publico:
+          ['saldo','over','serie_over','contribuicao_over','safras'].includes(fonte.indicador)&&fonte.tipo==='dados'
+            ?' · Carteira consolidada (PF e PJ)':'')+
         (fonte.recorte?.filial?' · '+fonte.recorte.filial:'')+
         (fonte.recorte?.limiar?' · Over'+fonte.recorte.limiar:'')+
         (Array.isArray(fonte.recorte?.limiares)?' · '+fonte.recorte.limiares.map(n=>'Over'+n).join(', '):'');
