@@ -3,6 +3,7 @@ import copy
 from decimal import Decimal,ROUND_HALF_UP
 import json
 import hashlib
+import logging
 import secrets
 from datetime import datetime,timezone
 from pathlib import Path
@@ -25,6 +26,7 @@ from assistente.ferramentas import FERRAMENTAS,FILTROS,DECLARACOES,validar_chama
 from assistente.memoria import PROCEDIMENTO,contexto_recente,ultimo_contexto,recorte_das_evidencias,validar_preferencias
 
 ROOT=Path(__file__).resolve().parents[1]
+LOGGER = logging.getLogger(__name__)
 INSTRUCAO='''Você é o assistente interno de uma instituição fictícia de crédito PF/PJ.
 Responda em português. Base sintética e políticas de minuta; não alegue conformidade regulatória.
 Fale como um colega. Responda só à dúvida, com palavras do dia a dia.
@@ -339,6 +341,7 @@ class Conversa:
             return self.documento.buscar(args['pergunta'],limite=args.get('limite',3))
         if args['ferramenta']=='contratos_gold':
             if self.contratos_gold is None:
+                LOGGER.warning('databricks_gold etapa=sessao falha=integracao_nao_habilitada')
                 raise ValueError('databricks_indisponivel: conexão Gold desabilitada para esta sessão')
             try:
                 return self.contratos_gold.contar()

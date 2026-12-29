@@ -139,6 +139,16 @@ As tarefas administrativas usam uma fila SQLite separada. Por exemplo, para limp
 
 A mesma chave não cria outro job. O worker renova sua reserva durante a execução, limita tentativas e recupera tarefas após interrupção. Os handlers disponíveis são limpeza, reconstrução do índice semântico e avaliação de fontes; este último depende dos materiais de avaliação mantidos no ambiente de desenvolvimento. A fila fica em `.tools/jobs/fila.sqlite`. Não há worker em nuvem.
 
+## Piloto Databricks
+
+Com o piloto configurado, pergunte “Quantos contratos há na Gold de crédito do Databricks?” para consultar a contagem de `gold.credito.ft_contrato`. Se o chat indicar indisponibilidade, procure `databricks_gold` nos logs do Streamlit. O campo `etapa` indica se a integração estava desabilitada para a sessão ou se a chamada falhou na autenticação OAuth ou na execução SQL. Os logs registram o código HTTP quando disponível, sem credenciais ou corpo da resposta.
+
+Para rodar os testes locais do adaptador e do fluxo da pergunta com respostas simuladas:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -p test_databricks_friedman.py
+```
+
 ## Limites da demonstração
 
 Para configurar e verificar somente a conexão Langfuse, sem depender dos outros serviços:
