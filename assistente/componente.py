@@ -8,9 +8,12 @@ import re
 from assistente.web import ASSETS,STATIC
 from fontes.previa import FILES
 
+ARQUIVOS_PERFIL = ('perfil-filial.html', 'perfil-filial.js')
+
 
 def versao_componente():
-    files=[Path(__file__)]+[STATIC/name for name,_ in ASSETS.values()]+[file for file,_ in FILES.values()]+[STATIC/'ponte-streamlit.js']
+    files=[Path(__file__)]+[STATIC/name for name,_ in ASSETS.values()]+[file for file,_ in FILES.values()]+[
+        STATIC/name for name in ('ponte-streamlit.js', *ARQUIVOS_PERFIL)]
     key='|'.join(f'{p}:{p.stat().st_size}:{p.stat().st_mtime_ns}' for p in files)
     return hashlib.sha256(key.encode()).hexdigest()
 
@@ -26,6 +29,14 @@ def preparar_componente(destino=None, *, modo_filial=False):
         dest.write_bytes(raw)
     html=(STATIC/'chat.html').read_text(encoding='utf-8')
     if modo_filial:
+        perfil_html = (STATIC/ARQUIVOS_PERFIL[0]).read_text(encoding='utf-8')
+        html = html.replace('<body>', '<body class="aguardando-perfil">', 1).replace('</body>', perfil_html + '</body>', 1)
+        html = html.replace('<span class="ajuda"', '<button type="button" class="escopo controle-filial" '
+                            'id="trocar-filial" aria-haspopup="dialog" hidden><span id="filial-ativa"></span>'
+                            '<span aria-hidden="true">⌄</span></button><span class="ajuda"', 1)
+        html = html.replace('<script src="/chat.js" defer></script>',
+                            '<script src="perfil-filial.js" defer></script>\n  <script src="/chat.js" defer></script>', 1)
+        (path/ARQUIVOS_PERFIL[1]).write_bytes((STATIC/ARQUIVOS_PERFIL[1]).read_bytes())
         html = re.sub(r'<a\b[^>]*href="/(?:regras\.pdf|dados\.xlsx)"[^>]*>.*?</a>', '', html)
         html = re.sub(r'(<div class="sugestoes"[^>]*>).*?(</div>)',
                       r'\1<button type="button" data-pergunta="Quantos contratos há na minha filial?">'
@@ -33,6 +44,8 @@ def preparar_componente(destino=None, *, modo_filial=False):
         html = html.replace('2 fontes disponíveis','Fonte dos dados').replace(
             'Materiais disponíveis para as consultas desta demonstração.',
             'Contratos da filial autorizada, consultados no Databricks.')
+        html = html.replace('Friedman · PF e PJ','Friedman · Dados por filial')
+        html = html.replace('Pergunte ao Friedman sobre a carteira ou as regras…','Pergunte sobre os contratos da sua filial…')
     else:
         for url,(file,mime) in FILES.items():
             uri='data:'+mime+';base64,'+base64.b64encode(file.read_bytes()).decode()

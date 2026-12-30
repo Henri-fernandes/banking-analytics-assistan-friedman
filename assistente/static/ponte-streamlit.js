@@ -3,6 +3,8 @@
   'use strict';
   const routes=new Set(['/api/conversa','/api/conversas','/api/nova','/api/abrir','/api/mensagem','/api/preferencias']);
   const pending=new Map();let ready=false;const queue=[];
+  let liberarChat;
+  window.friedmanChatPronto=new Promise(resolve=>{liberarChat=resolve;});
   const notify=(type,values={})=>window.parent.postMessage({isStreamlitMessage:true,type,...values},'*');
   const send=request=>notify('streamlit:setComponentValue',{value:request,dataType:'json'});
   window.fetch=(path,options={})=>new Promise((resolve,reject)=>{
@@ -18,6 +20,12 @@
   window.addEventListener('message',event=>{
     if(event.source!==window.parent||event.data?.type!=='streamlit:render')return;
     const args=event.data.args||{},response=args.resposta;
+    if(args.perfis){
+      routes.add('/api/perfil');
+      window.friedmanPerfis={perfis:args.perfis,filial:args.filial};
+      document.dispatchEvent(new CustomEvent('friedman:perfis',{detail:window.friedmanPerfis}));
+    }
+    if(!args.perfis||args.filial)liberarChat();
     if(response&&pending.has(response.id)){
       const entry=pending.get(response.id);pending.delete(response.id);clearTimeout(entry.timer);
       entry.resolve(new Response(JSON.stringify(response.data),{status:response.status,headers:{'Content-Type':'application/json'}}));

@@ -40,19 +40,34 @@ def servico(fingerprint,_config):
     return criar_servico(_config,carregar_modelos=carregar_modelos)
 
 
-def renderizar(backend,identity):
+def renderizar(backend,identity,*,modo_filial=False):
     escopo = hashlib.sha256(json.dumps(identity,sort_keys=True).encode()).hexdigest()
     if st.session_state.get('friedman_escopo') != escopo:
         st.session_state.pop('friedman_resposta',None)
         st.session_state['friedman_escopo'] = escopo
     response=st.session_state.get('friedman_resposta')
-    request=componente(versao_componente(), 'filial' in identity)(
-        resposta=response,key=f'friedman_visual_{escopo}',default=None)
+    request=componente(versao_componente(),modo_filial)(
+        resposta=response,perfis=PERFIS_DEMO if modo_filial else None,
+        filial=identity.get('filial'),key=f'friedman_visual_{escopo}',default=None)
     if not isinstance(request,dict) or request.get('id')==(response or {}).get('id'): return
     if set(request)!={'id','path','body','csrf'} or not isinstance(request['id'],str) or not 16<=len(request['id'])<=64:
         st.error('Pedido do componente inválido.');return
-    try: status,data=backend.chamar(identity,request['path'],request['body'],request['csrf'])
-    except Exception: status,data=503,{'erro':'O serviço está indisponível. Tente novamente mais tarde.'}
+    if modo_filial and request['path']=='/api/perfil':
+        body=request['body']
+        filial=body.get('filial') if isinstance(body,dict) and set(body)=={'filial'} else None
+        if isinstance(filial,str) and filial in PERFIS_DEMO:
+            conta={k:v for k,v in identity.items() if k!='filial'}
+            st.session_state['friedman_perfil']=(conta,filial)
+            if filial!=identity.get('filial'):
+                st.rerun()
+            status,data=200,{}
+        else:
+            status,data=400,{'erro':'Escolha uma das filiais da demonstração.'}
+    elif backend is None:
+        status,data=403,{'erro':'Escolha uma filial para começar.'}
+    else:
+        try: status,data=backend.chamar(identity,request['path'],request['body'],request['csrf'])
+        except Exception: status,data=503,{'erro':'O serviço está indisponível. Tente novamente mais tarde.'}
     st.session_state['friedman_resposta']={'id':request['id'],'status':status,'data':data}
     st.rerun()
 
@@ -124,12 +139,10 @@ def main():
         st.button('Sair',on_click=st.logout)
         commit = commit_implantado(Path(__file__).resolve().parent)
         st.caption(f'Commit {commit}' if commit else 'Versão não confirmada')
-        if modo_filial:
-            filial = st.selectbox('Perfil simulado', tuple(PERFIS_DEMO), index=None,
-                                  format_func=PERFIS_DEMO.__getitem__,
-                                  placeholder='Escolha uma filial para começar')
     if modo_filial:
-        if filial is None:
+        conta,filial=st.session_state.get('friedman_perfil',(None,None))
+        if conta!=identity or filial not in PERFIS_DEMO:
+            renderizar(None,identity,modo_filial=True)
             st.stop()
         try:
             identity = identidade_perfil_demo(identity, filial, config['DATABRICKS_PILOT_WORKSPACE'])
@@ -139,7 +152,7 @@ def main():
     fingerprint=hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest()
     try: backend=servico(fingerprint,config)
     except Exception: st.error('Não foi possível validar os serviços da implantação. Confira a configuração no servidor.');st.stop()
-    renderizar(backend,identity)
+    renderizar(backend,identity,modo_filial=modo_filial)
 
 
 if __name__=='__main__': main()

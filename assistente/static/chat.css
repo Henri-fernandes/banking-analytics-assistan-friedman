@@ -63,3 +63,25 @@
 .grafico .grafico-coluna{stroke:none}
 
 .recentes .selecionada{background:#fff9;border-color:#b7c4d4;font-weight:600}.conversa-cabecalho>div{min-width:0}.conversa-cabecalho h2{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:65vw}.grafico-escala{font-size:11px;color:var(--muted);margin:3px 0 8px}.grafico-legenda{gap:10px 18px}.grafico-legenda .serie5{border-color:#8a641e;border-top-style:dashed}.grafico.tipo-colunas .serie5{background:#8a641e}.grafico .grafico-eixo{font-size:13px}.grafico .grafico-rotulo{font-size:12px}
+.aguardando-perfil .aplicacao { visibility: hidden; }
+.controle-filial[hidden], #fechar-perfil[hidden], #estado-perfil[hidden] { display: none; }
+.controle-filial { white-space: nowrap; }
+.controle-filial:hover { background: #fff; border-color: #8394a6; }
+.perfil-filial { width: min(440px, calc(100% - 32px)); }
+.opcoes-filial { display: grid; gap: 9px; margin-top: 20px; }
+.opcao-filial {
+  width: 100%;
+  padding: 14px 16px;
+  border: 1px solid #cbd4e0;
+  border-radius: 12px;
+  background: #fff;
+  text-align: left;
+  font-size: 14px;
+  font-weight: 650;
+}
+.opcao-filial:hover, .opcao-filial[aria-current] { background: #e6edf5; border-color: #879aaf; }
+.opcao-filial:focus-visible, .controle-filial:focus-visible { outline: 2px solid #315674; outline-offset: 2px; }
+.perfil-filial[aria-busy="true"] .opcoes-filial { opacity: .7; cursor: progress; }
+@media (max-width: 480px) {
+  .barra-compositor:has(.controle-filial) .ajuda { display: none; }
+}

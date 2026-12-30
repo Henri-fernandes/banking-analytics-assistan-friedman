@@ -140,4 +140,6 @@ fresh.addEventListener('click',async()=>{
 document.querySelectorAll('[data-pergunta]').forEach(button=>button.addEventListener('click',()=>{if(busy)return;input.value=button.dataset.pergunta;ajustar();input.focus();}));
 historySearch?.addEventListener('input',()=>listarHistorico());
 document.addEventListener?.('friedman:filtrar',()=>listarHistorico());
-habilitar();iniciar();
+habilitar();
+if(window.friedmanChatPronto)window.friedmanChatPronto.then(iniciar);
+else iniciar();
