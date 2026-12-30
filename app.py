@@ -10,7 +10,8 @@ import streamlit as st
 from streamlit.components.v1 import declare_component
 
 from assistente.componente import preparar_componente,versao_componente
-from assistente.nuvem import criar_servico,identidade_autorizada,validar_configuracao
+from assistente.conversa_filial import PERFIS_DEMO
+from assistente.nuvem import criar_servico,identidade_autorizada,identidade_perfil_demo,validar_configuracao
 
 
 @st.cache_resource
@@ -100,7 +101,7 @@ def main():
         user=dict(st.user);user['is_logged_in']=st.user.is_logged_in
         validar_configuracao(config)
         modo_filial = config.get('DATABRICKS_FILIAL_MODE', False)
-        identity=identidade_autorizada(user,policy,modo_filial=modo_filial)
+        identity=identidade_autorizada(user,policy)
         if modo_filial and identity['workspace'] != config['DATABRICKS_PILOT_WORKSPACE']:
             raise ValueError('acesso_negado: sessão fora do piloto por filial')
     except ValueError as exc: st.error(str(exc));st.stop()
@@ -119,13 +120,25 @@ def main():
                         preparar_reranker()
                 st.rerun()
         st.stop()
-    fingerprint=hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest()
-    try: backend=servico(fingerprint,config)
-    except Exception: st.error('Não foi possível validar os serviços da implantação. Confira a configuração no servidor.');st.stop()
     with st.container(key='friedman_acesso', horizontal=True, vertical_alignment='center'):
         st.button('Sair',on_click=st.logout)
         commit = commit_implantado(Path(__file__).resolve().parent)
         st.caption(f'Commit {commit}' if commit else 'Versão não confirmada')
+        if modo_filial:
+            filial = st.selectbox('Perfil simulado', tuple(PERFIS_DEMO), index=None,
+                                  format_func=PERFIS_DEMO.__getitem__,
+                                  placeholder='Escolha uma filial para começar')
+    if modo_filial:
+        if filial is None:
+            st.stop()
+        try:
+            identity = identidade_perfil_demo(identity, filial, config['DATABRICKS_PILOT_WORKSPACE'])
+        except ValueError as exc:
+            st.error(str(exc))
+            st.stop()
+    fingerprint=hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest()
+    try: backend=servico(fingerprint,config)
+    except Exception: st.error('Não foi possível validar os serviços da implantação. Confira a configuração no servidor.');st.stop()
     renderizar(backend,identity)
 
 

@@ -2,6 +2,8 @@
 import re
 
 
+PERFIS_DEMO = {'FIL-001': 'Paulista', 'FIL-003': 'Guaíba'}
+
 PERGUNTA = re.compile(
     r'quantos contratos (?:temos|há|existem) (?:'
     r'na gold (?:de crédito )?do databricks|na minha filial|na filial (?P<filial>FIL-[0-9]{3}))'
@@ -30,8 +32,9 @@ class ConversaFilial:
         except (OSError, KeyError, IndexError, TypeError, ValueError):
             return {'status': 'databricks_indisponivel'}
         quantidade = dados['linhas'][0]['quantidade']
+        nome = PERFIS_DEMO[filial]
         return {
             'status': 'ok',
-            'resposta': {'tipo': 'resposta', 'mensagem': f'Contratos na filial {filial}: {quantidade}.'},
+            'resposta': {'tipo': 'resposta', 'mensagem': f'A filial {nome} tem {quantidade} contratos registrados.'},
             'evidencias': {'gold': {'argumentos': {'ferramenta': 'contratos_gold'}, 'resultado': dados}},
         }
