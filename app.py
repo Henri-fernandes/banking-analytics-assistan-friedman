@@ -14,8 +14,9 @@ from assistente.nuvem import criar_servico,identidade_autorizada,validar_configu
 
 
 @st.cache_resource
-def componente(versao):
-    return declare_component('friedman_conversa',path=str(preparar_componente()))
+def componente(versao,modo_filial=False):
+    nome = 'friedman_filial' if modo_filial else 'friedman_conversa'
+    return declare_component(nome,path=str(preparar_componente(modo_filial=modo_filial)))
 
 
 @st.cache_resource
@@ -39,8 +40,13 @@ def servico(fingerprint,_config):
 
 
 def renderizar(backend,identity):
+    escopo = hashlib.sha256(json.dumps(identity,sort_keys=True).encode()).hexdigest()
+    if st.session_state.get('friedman_escopo') != escopo:
+        st.session_state.pop('friedman_resposta',None)
+        st.session_state['friedman_escopo'] = escopo
     response=st.session_state.get('friedman_resposta')
-    request=componente(versao_componente())(resposta=response,key='friedman_visual',default=None)
+    request=componente(versao_componente(), 'filial' in identity)(
+        resposta=response,key=f'friedman_visual_{escopo}',default=None)
     if not isinstance(request,dict) or request.get('id')==(response or {}).get('id'): return
     if set(request)!={'id','path','body','csrf'} or not isinstance(request['id'],str) or not 16<=len(request['id'])<=64:
         st.error('Pedido do componente inválido.');return
@@ -92,13 +98,16 @@ def main():
         st.stop()
     try:
         user=dict(st.user);user['is_logged_in']=st.user.is_logged_in
-        identity=identidade_autorizada(user,policy)
         validar_configuracao(config)
+        modo_filial = config.get('DATABRICKS_FILIAL_MODE', False)
+        identity=identidade_autorizada(user,policy,modo_filial=modo_filial)
+        if modo_filial and identity['workspace'] != config['DATABRICKS_PILOT_WORKSPACE']:
+            raise ValueError('acesso_negado: sessão fora do piloto por filial')
     except ValueError as exc: st.error(str(exc));st.stop()
     from fontes.embeddings import CACHE
     from fontes.rerank import CACHE as RERANK_CACHE
     usar_rerank = config.get('RERANK_ENABLED', False)
-    if not (CACHE/'manifesto.json').exists() or (usar_rerank and not (RERANK_CACHE/'manifesto.json').exists()):
+    if not modo_filial and (not (CACHE/'manifesto.json').exists() or (usar_rerank and not (RERANK_CACHE/'manifesto.json').exists())):
         st.info('Os modelos desta implantação ainda precisam ser preparados pelo responsável.')
         if user.get('email') in policy.get('administradores',[]):
             if st.button('Preparar modelos públicos nesta implantação'):

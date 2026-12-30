@@ -17,6 +17,7 @@ from email.message import Message
 from contextlib import contextmanager
 
 from assistente.web import Handler,ERROS
+from fontes.databricks import filial_valida
 
 ROTAS={'/api/conversa','/api/conversas','/api/nova','/api/abrir','/api/mensagem','/api/preferencias'}
 
@@ -25,7 +26,12 @@ def sid_identidade(identidade,chave):
     if not isinstance(identidade,dict) or any(not isinstance(identidade.get(k),str) or
         not 1<=len(identidade[k])<=300 for k in ('iss','sub','workspace')):
         raise ValueError('acesso_negado: identidade autorizada obrigatória')
-    raw=json.dumps([identidade[k] for k in ('iss','sub','workspace')]).encode()
+    escopo = [identidade[k] for k in ('iss','sub','workspace')]
+    if 'filial' in identidade:
+        if not filial_valida(identidade['filial']):
+            raise ValueError('acesso_negado: filial inválida')
+        escopo.append(identidade['filial'])
+    raw=json.dumps(escopo).encode()
     return base64.urlsafe_b64encode(hmac.new(chave,raw,hashlib.sha256).digest()).decode().rstrip('=')
 
 

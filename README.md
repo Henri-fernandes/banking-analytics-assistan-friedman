@@ -149,6 +149,14 @@ Para rodar os testes locais do adaptador e do fluxo da pergunta com respostas si
 .\.venv\Scripts\python.exe -m unittest discover -s tests -p test_databricks_friedman.py
 ```
 
+O piloto por filial usa o mesmo chat para consultar a contagem de contratos da própria filial. A opção `DATABRICKS_FILIAL_MODE` exige uma filial em `autorizacao.filiais` por conta autorizada e uma credencial Databricks distinta por filial. O filtro de leitura e a chave do histórico incluem a filial. Consultas a outras filiais e consultas fora da contagem ficam bloqueadas nesse modo.
+
+Ative o modo somente em uma implantação com `gold.credito.ft_contrato_filial` publicada e com o acesso restrito verificado para cada identidade técnica. Configure os campos conforme [o modelo de segredos](deploy/secrets.example.toml). Para testar o fluxo local com dois perfis e respostas Databricks simuladas:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -p test_acesso_filial.py
+```
+
 ## Limites da demonstração
 
 Para configurar e verificar somente a conexão Langfuse, sem depender dos outros serviços:

@@ -3,7 +3,7 @@ from pathlib import Path
 import re
 from urllib.parse import urlsplit
 
-from fontes.databricks import ContratosDatabricks, validar_databricks
+from fontes.databricks import ContratosDatabricks, filial_valida, validar_databricks
 
 ROOT=Path(__file__).resolve().parents[1]
 OBRIGATORIOS=('GEMINI_API_KEY','DATABASE_URL',
@@ -40,7 +40,7 @@ def validar_configuracao(config):
     return {**config,'VECTOR_BACKEND':provider}
 
 
-def identidade_autorizada(user,policy):
+def identidade_autorizada(user,policy,*,modo_filial=False):
     if not user.get('is_logged_in') or user.get('email_verified') is not True:
         raise ValueError('acesso_negado: entre com conta verificada')
     if not policy.get('emissor') or user.get('iss')!=policy['emissor']:
@@ -48,7 +48,13 @@ def identidade_autorizada(user,policy):
     workspace=policy.get('usuarios',{}).get(user.get('email',''))
     if not isinstance(workspace,str) or not 1<=len(workspace)<=100 or not isinstance(user.get('sub'),str) or not user['sub']:
         raise ValueError('acesso_negado: usuário não autorizado')
-    return {'iss':user['iss'],'sub':user['sub'],'workspace':workspace}
+    identidade = {'iss':user['iss'],'sub':user['sub'],'workspace':workspace}
+    if modo_filial:
+        filial = policy.get('filiais', {}).get(user.get('email',''))
+        if not filial_valida(filial):
+            raise ValueError('acesso_negado: usuário sem filial autorizada')
+        identidade['filial'] = filial
+    return identidade
 
 
 def criar_servico(config,embedding=None,reranker=None,*,carregar_modelos=None):
@@ -77,8 +83,15 @@ def criar_servico(config,embedding=None,reranker=None,*,carregar_modelos=None):
     if not langfuse.auth_check(): raise ValueError('servico_nuvem_indisponivel: Langfuse')
     store=historico_postgres(config['DATABASE_URL'],certificado=ca)
     observer=ObservadorLangfuse(langfuse)
-    gold=ContratosDatabricks(config) if 'DATABRICKS_HOST' in config else None
+    modo_filial = config.get('DATABRICKS_FILIAL_MODE', False)
+    gold = ContratosDatabricks(config) if 'DATABRICKS_HOST' in config and not modo_filial else None
     def factory(identity):
+        if modo_filial:
+            filial = identity.get('filial')
+            if not filial_valida(filial) or identity['workspace'] != config['DATABRICKS_PILOT_WORKSPACE']:
+                raise ValueError('acesso_negado: sessão fora do piloto por filial')
+            from assistente.conversa_filial import ConversaFilial
+            return ConversaFilial(ContratosDatabricks(config, filial=filial))
         modelo,ranking=carregar_modelos() if carregar_modelos else (embedding,reranker)
         search=BuscaSemantica(ROOT/'output/pdf/regras_credito_v1.pdf',backend=modelo,
                              indice=indice(identity),escopo=identity['workspace'],reranker=ranking)

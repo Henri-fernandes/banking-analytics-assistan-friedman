@@ -9,7 +9,7 @@ def fontes_publicas(evidencias):
                 and output.get('status')=='ok'):
             result.append({'tipo':'dados','fonte':output['fonte'],
                            'consultado_em':output['consultado_em'],'indicador':'contratos_gold',
-                           'recorte':{}})
+                           'recorte':{k:v for k,v in output.get('filtros',{}).items() if k == 'filial'}})
             continue
         version=output.get('fonte_sha256')
         if not isinstance(version,str) or len(version)!=64: continue

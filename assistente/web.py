@@ -32,6 +32,8 @@ for pattern,mime in [('mascote/*.webp','image/webp'),('formulas/*.svg','image/sv
         ASSETS['/'+name]=(name,mime)
 ERROS={
     'databricks_indisponivel':'A consulta ao Databricks está indisponível para esta sessão.',
+    'acesso_filial_negado':'Sua conta só pode consultar os dados da própria filial.',
+    'consulta_filial_nao_suportada':'Neste piloto, você pode perguntar “Quantos contratos há na minha filial?”.',
     'historico_migracao_indisponivel':'O histórico está temporariamente indisponível. O responsável precisa verificar sua atualização.',
     'modelo_nao_configurado':'A conexão com o assistente ainda não foi configurada neste computador.',
     'plano_nao_confirmado':'A configuração da conta gratuita precisa ser confirmada neste computador.',
@@ -260,7 +262,7 @@ class Handler(BaseHTTPRequestHandler):
                 s['conversa'].definir_preferencias(prefs)
             result=s['conversa'].perguntar(question)
             if result['status']!='ok':
-                code=result['status'];status=429 if code=='cota_esgotada' else 422
+                code=result['status'];status={'cota_esgotada':429,'acesso_filial_negado':403}.get(code,422)
                 self._falha_consulta(status,code,result.get('execucao'));return
             answer=result['resposta']
             # Projeção explícita: nunca enviar evidências, SQL ou rastros ao navegador.

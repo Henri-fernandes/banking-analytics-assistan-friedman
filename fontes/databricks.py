@@ -9,13 +9,23 @@ from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 FONTE = 'gold.credito.ft_contrato'
+FONTE_FILIAL = 'gold.credito.ft_contrato_filial'
 LOGGER = logging.getLogger(__name__)
 SQL = f'SELECT COUNT(*) AS quantidade FROM {FONTE}'
+SQL_FILIAL = f'SELECT COUNT(*) AS quantidade FROM {FONTE_FILIAL} WHERE cd_filial = :filial'
 CONFIG = ('DATABRICKS_HOST', 'DATABRICKS_WAREHOUSE_ID', 'DATABRICKS_CLIENT_ID',
           'DATABRICKS_CLIENT_SECRET', 'DATABRICKS_PILOT_WORKSPACE')
+UUID = re.compile(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}')
+
+
+def filial_valida(valor):
+    return isinstance(valor, str) and re.fullmatch(r'FIL-[0-9]{3}', valor) is not None
 
 
 def validar_databricks(config):
+    modo_filial = config.get('DATABRICKS_FILIAL_MODE', False)
+    if type(modo_filial) is not bool or (modo_filial and not all(k in config for k in CONFIG)):
+        raise ValueError('configuracao_nuvem_incompleta: configure o modo por filial do Databricks.')
     if not any(k in config for k in CONFIG):
         return
     if any(not isinstance(config.get(k), str) or not config[k].strip() for k in CONFIG):
@@ -32,11 +42,26 @@ class SemRedirecionamento(HTTPRedirectHandler):
 
 
 class ContratosDatabricks:
-    def __init__(self, config):
+    def __init__(self, config, *, filial=None):
         validar_databricks(config)
+        if (config.get('DATABRICKS_FILIAL_MODE', False) or filial is not None) and not filial_valida(filial):
+            raise ValueError('acesso_negado: filial inválida')
+        self.filial = filial
         self.host = config['DATABRICKS_HOST'].rstrip('/')
         self.warehouse = config['DATABRICKS_WAREHOUSE_ID']
-        credencial = config['DATABRICKS_CLIENT_ID'] + ':' + config['DATABRICKS_CLIENT_SECRET']
+        client_id, secret = config['DATABRICKS_CLIENT_ID'], config['DATABRICKS_CLIENT_SECRET']
+        if filial is not None:
+            sufixo = filial.replace('-', '_')
+            client_id = config.get(f'DATABRICKS_CLIENT_ID_{sufixo}')
+            secret = config.get(f'DATABRICKS_CLIENT_SECRET_{sufixo}')
+            if (not isinstance(client_id, str) or not UUID.fullmatch(client_id)
+                    or client_id == config['DATABRICKS_CLIENT_ID']
+                    or not isinstance(secret, str) or not secret.strip()):
+                raise ValueError('configuracao_nuvem_incompleta: credencial própria da filial obrigatória.')
+            if sum(valor == client_id for chave, valor in config.items()
+                   if chave.startswith('DATABRICKS_CLIENT_ID_FIL_')) != 1:
+                raise ValueError('configuracao_nuvem_incompleta: credencial compartilhada entre filiais.')
+        credencial = client_id + ':' + secret
         self._basic = b64encode(credencial.encode()).decode()
 
     def _post(self, path, dados, headers, timeout):
@@ -63,6 +88,11 @@ class ContratosDatabricks:
         corpo = {'warehouse_id': self.warehouse, 'statement': SQL,
                  'wait_timeout':'20s', 'on_wait_timeout':'CANCEL',
                  'format':'JSON_ARRAY', 'disposition':'INLINE'}
+        fonte, filtros = FONTE, {}
+        if self.filial is not None:
+            fonte, filtros = FONTE_FILIAL, {'filial': self.filial}
+            corpo['statement'] = SQL_FILIAL
+            corpo['parameters'] = [{'name': 'filial', 'value': self.filial, 'type': 'STRING'}]
         resposta = self._post('/api/2.0/sql/statements', json.dumps(corpo).encode(),
                               {'Authorization':'Bearer ' + token, 'Content-Type':'application/json'}, 25)
         if resposta['status']['state'] != 'SUCCEEDED':
@@ -72,6 +102,6 @@ class ContratosDatabricks:
         if (len(matriz) != 1 or len(matriz[0]) != 1 or not isinstance(matriz[0][0], str)
                 or not re.fullmatch(r'[0-9]{1,19}', matriz[0][0])):
             raise ValueError('contagem Databricks inválida')
-        return {'status':'ok','fonte':FONTE,'filtros':{},
+        return {'status':'ok','fonte':fonte,'filtros':filtros,
                 'consultado_em':datetime.now(timezone.utc).isoformat(timespec='seconds'),
                 'linhas':[{'quantidade':int(matriz[0][0])}]}
