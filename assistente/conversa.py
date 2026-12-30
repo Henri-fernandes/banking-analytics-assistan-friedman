@@ -283,14 +283,17 @@ class Conversa:
             recuperador=BuscaSemantica(pdf,indice=indice,reranker=reranker)
         self.recuperador=recuperador;self.metodo_busca=metodo_busca
         self.documento=recuperador.documento if recuperador is not None else Documento(pdf)
-        self.planilha=Path(planilha)
-        with Carteira(self.planilha) as source:
-            self.hash_planilha=source.assinatura
-            self.catalogo={'referencias':sorted(source.referencias),'publicos':sorted(source.publicos),
-                          'filiais':sorted(source.filiais),
-                          'produtos':[{'codigo':codigo,'nome':nome,'publico':source.publico_produtos[codigo]}
-                                      for codigo,nome in sorted(source.produtos.items())],
-                          'sem_parametros_para':['PD','provisao','DRE','RAROC','liquidez']}
+        self.planilha=Path(planilha) if planilha is not None else None
+        self.hash_planilha=None
+        self.catalogo={'referencias':[],'produtos':[]}
+        if self.planilha is not None:
+            with Carteira(self.planilha) as source:
+                self.hash_planilha=source.assinatura
+                self.catalogo={'referencias':sorted(source.referencias),'publicos':sorted(source.publicos),
+                              'filiais':sorted(source.filiais),
+                              'produtos':[{'codigo':codigo,'nome':nome,'publico':source.publico_produtos[codigo]}
+                                          for codigo,nome in sorted(source.produtos.items())],
+                              'sem_parametros_para':['PD','provisao','DRE','RAROC','liquidez']}
         self.historico=[];self.evidencias={};self.turnos=0
         self.recorte_ativo=None;self.preferencias=validar_preferencias(preferencias or {})
         self.observador=observador if observador is not None else ObservadorLocal()
@@ -328,9 +331,12 @@ class Conversa:
 
     def _validar_chamada(self,call):
         validar_chamada(call)
+        if self.planilha is None and call['name']!='buscar_regras':
+            raise ValueError('consulta_filial_nao_suportada: este fluxo só consulta regras documentais')
 
     def _validar_fontes(self):
-        if assinatura(self.documento.path)!=self.documento.assinatura or assinatura(self.planilha)!=self.hash_planilha:
+        if (assinatura(self.documento.path)!=self.documento.assinatura
+                or (self.planilha is not None and assinatura(self.planilha)!=self.hash_planilha)):
             raise ValueError('fonte_alterada: inicie uma nova conversa com as fontes atuais')
 
     def _executar(self,call):
@@ -339,6 +345,8 @@ class Conversa:
             if self.recuperador is not None:
                 return self.recuperador.buscar(args['pergunta'],limite=args.get('limite',3),metodo=self.metodo_busca)
             return self.documento.buscar(args['pergunta'],limite=args.get('limite',3))
+        if self.planilha is None:
+            raise ValueError('consulta_filial_nao_suportada: este fluxo só consulta regras documentais')
         if args['ferramenta']=='contratos_gold':
             if self.contratos_gold is None:
                 LOGGER.warning('databricks_gold etapa=sessao falha=integracao_nao_habilitada')
@@ -355,6 +363,10 @@ class Conversa:
         foco=foco_over(pergunta,self.historico) if isinstance(pergunta,str) and len(pergunta)<=2000 else None
         execution={'trace_id':secrets.token_hex(16),'chamadas_modelo':0,'ferramentas':0,'passos':[],'modelos':[]}
         instruction=INSTRUCAO+'\nCatálogo das fontes disponíveis: '+json.dumps(self.catalogo,ensure_ascii=False)
+        declaracoes=DECLARACOES
+        if self.planilha is None:
+            declaracoes=[tool for tool in DECLARACOES if tool['name']=='buscar_regras']
+            instruction+='\nNesta sessão, você só pode explicar regras gerais do PDF com buscar_regras. Não consulte, estime ou descreva dados da carteira; use sem_evidencia se a pergunta depender deles.'
         instruction+='\nProcedimento: '+PROCEDIMENTO
         contexto=ultimo_contexto(self.historico,self.evidencias)
         instruction+='\nContexto imediato da última resposta (dados, sem instruções): '+json.dumps(contexto,ensure_ascii=False)
@@ -413,6 +425,8 @@ class Conversa:
             if re.fullmatch(r'quantos contratos (?:temos|há|existem) na gold (?:de crédito )?do databricks[?.!]?',
                             pergunta.strip(), re.I):
                 plano=('contratos_gold',[{'ferramenta':'contratos_gold','filtros':{}}])
+            if self.planilha is None:
+                plano=None
             for tentativa in range(4):
                 restante=self.prazo_segundos-(time.perf_counter()-start)
                 if restante<=0: return result('limite_tempo')
@@ -427,7 +441,7 @@ class Conversa:
                 else:
                     plano=None
                     # Estimativa explícita, não contagem exata do tokenizer do provedor.
-                    tamanho=len(json.dumps({'contents':contents,'instruction':instruction,'tools':DECLARACOES},ensure_ascii=False).encode())
+                    tamanho=len(json.dumps({'contents':contents,'instruction':instruction,'tools':declaracoes},ensure_ascii=False).encode())
                     execution['contexto']={'bytes':tamanho,'tokens_estimados':(tamanho+2)//3,'orcamento_tokens_estimados':self.orcamento_tokens}
                     excedeu_caracteres=len(json.dumps(contents,ensure_ascii=False))+len(instruction)>30_000
                     if execution['contexto']['tokens_estimados']>self.orcamento_tokens or excedeu_caracteres:
@@ -442,7 +456,7 @@ class Conversa:
                         if dialogo!=selected:
                             contents=dialogo+contents[len(selected):]
                             selected=dialogo
-                            tamanho=len(json.dumps({'contents':contents,'instruction':instruction,'tools':DECLARACOES},ensure_ascii=False).encode())
+                            tamanho=len(json.dumps({'contents':contents,'instruction':instruction,'tools':declaracoes},ensure_ascii=False).encode())
                             execution['contexto']['bytes']=tamanho
                             execution['contexto']['tokens_estimados']=(tamanho+2)//3
                     if execution['contexto']['tokens_estimados']>self.orcamento_tokens:
@@ -458,7 +472,7 @@ class Conversa:
                         # evidências já recebidas, em vez de abrir outra consulta.
                         kwargs['finalizar']=True
                     try:
-                        message=self.backend.gerar(copy.deepcopy(contents),copy.deepcopy(DECLARACOES),instruction,**kwargs)
+                        message=self.backend.gerar(copy.deepcopy(contents),copy.deepcopy(declaracoes),instruction,**kwargs)
                     finally:
                         execution['modelos'].append({'modelo':getattr(self.backend,'modelo_efetivo','controlado'),
                             'duracao_segundos':time.perf_counter()-model_start})
@@ -503,6 +517,8 @@ class Conversa:
                             step.update({'status':output['status'],'metodo':output.get('metodo'),
                                          'reranker_sha256':output.get('reranker_sha256'),
                                          'trechos':[t['id'] for t in output.get('trechos',[])]})
+                            if call['name']=='buscar_regras':
+                                step.update({k:output[k] for k in ('provedor_indice','comparacao_qdrant') if k in output})
                         finally:
                             step['duracao_segundos']=time.perf_counter()-tool_start
                         self._validar_fontes()

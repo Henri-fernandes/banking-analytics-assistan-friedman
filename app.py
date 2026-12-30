@@ -15,9 +15,12 @@ from assistente.nuvem import criar_servico,identidade_autorizada,identidade_perf
 
 
 @st.cache_resource
-def componente(versao,modo_filial=False):
+def componente(versao,modo_filial=False,documental_filial=False):
     nome = 'friedman_filial' if modo_filial else 'friedman_conversa'
-    return declare_component(nome,path=str(preparar_componente(modo_filial=modo_filial)))
+    if documental_filial:
+        nome = 'friedman_filial_regras'
+    return declare_component(nome,path=str(preparar_componente(
+        modo_filial=modo_filial,documental_filial=documental_filial)))
 
 
 @st.cache_resource
@@ -40,13 +43,13 @@ def servico(fingerprint,_config):
     return criar_servico(_config,carregar_modelos=carregar_modelos)
 
 
-def renderizar(backend,identity,*,modo_filial=False):
+def renderizar(backend,identity,*,modo_filial=False,documental_filial=False):
     escopo = hashlib.sha256(json.dumps(identity,sort_keys=True).encode()).hexdigest()
     if st.session_state.get('friedman_escopo') != escopo:
         st.session_state.pop('friedman_resposta',None)
         st.session_state['friedman_escopo'] = escopo
     response=st.session_state.get('friedman_resposta')
-    request=componente(versao_componente(),modo_filial)(
+    request=componente(versao_componente(),modo_filial,documental_filial)(
         resposta=response,perfis=PERFIS_DEMO if modo_filial else None,
         filial=identity.get('filial'),key=f'friedman_visual_{escopo}',default=None)
     if not isinstance(request,dict) or request.get('id')==(response or {}).get('id'): return
@@ -123,18 +126,24 @@ def main():
     from fontes.embeddings import CACHE
     from fontes.rerank import CACHE as RERANK_CACHE
     usar_rerank = config.get('RERANK_ENABLED', False)
-    if not modo_filial and (not (CACHE/'manifesto.json').exists() or (usar_rerank and not (RERANK_CACHE/'manifesto.json').exists())):
-        st.info('Os modelos desta implantação ainda precisam ser preparados pelo responsável.')
+    falta_embedding = not (CACHE/'manifesto.json').exists()
+    falta_rerank = usar_rerank and not (RERANK_CACHE/'manifesto.json').exists()
+    usar_documentos = not modo_filial or config.get('DATABRICKS_FILIAL_RAG',False)
+    if usar_documentos and (falta_embedding or falta_rerank):
+        if not modo_filial:
+            st.info('Os modelos desta implantação ainda precisam ser preparados pelo responsável.')
         if user.get('email') in policy.get('administradores',[]):
             if st.button('Preparar modelos públicos nesta implantação'):
                 from fontes.embeddings import preparar_modelo
                 from fontes.rerank import preparar_reranker
                 with st.spinner('Preparando os modelos de revisão fixa…'):
-                    preparar_modelo()
-                    if usar_rerank:
+                    if falta_embedding:
+                        preparar_modelo()
+                    if falta_rerank:
                         preparar_reranker()
                 st.rerun()
-        st.stop()
+        if not modo_filial:
+            st.stop()
     with st.container(key='friedman_acesso', horizontal=True, vertical_alignment='center'):
         st.button('Sair',on_click=st.logout)
         commit = commit_implantado(Path(__file__).resolve().parent)
@@ -142,7 +151,7 @@ def main():
     if modo_filial:
         conta,filial=st.session_state.get('friedman_perfil',(None,None))
         if conta!=identity or filial not in PERFIS_DEMO:
-            renderizar(None,identity,modo_filial=True)
+            renderizar(None,identity,modo_filial=True,documental_filial=usar_documentos)
             st.stop()
         try:
             identity = identidade_perfil_demo(identity, filial, config['DATABRICKS_PILOT_WORKSPACE'])
@@ -152,7 +161,7 @@ def main():
     fingerprint=hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest()
     try: backend=servico(fingerprint,config)
     except Exception: st.error('Não foi possível validar os serviços da implantação. Confira a configuração no servidor.');st.stop()
-    renderizar(backend,identity,modo_filial=modo_filial)
+    renderizar(backend,identity,modo_filial=modo_filial,documental_filial=modo_filial and usar_documentos)
 
 
 if __name__=='__main__': main()

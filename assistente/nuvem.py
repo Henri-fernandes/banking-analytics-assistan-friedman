@@ -16,11 +16,14 @@ def validar_configuracao(config):
     if 'GROQ_API_KEY' in config and (not isinstance(config['GROQ_API_KEY'],str)
             or not re.fullmatch(r'gsk_[A-Za-z0-9_-]{20,256}',config['GROQ_API_KEY'])):
         raise ValueError('configuracao_nuvem_incompleta: GROQ_API_KEY inválida')
-    if type(config.get('RERANK_ENABLED', False)) is not bool:
-        raise ValueError('configuracao_nuvem_incompleta: RERANK_ENABLED deve ser booleano')
+    for flag in ('RERANK_ENABLED','DATABRICKS_FILIAL_RAG','QDRANT_COMPARACAO_EM_MEMORIA'):
+        if type(config.get(flag, False)) is not bool:
+            raise ValueError(f'configuracao_nuvem_incompleta: {flag} deve ser booleano')
     provider=config.get('VECTOR_BACKEND','qdrant')
     if provider not in ('qdrant','pgvector'):
         raise ValueError('configuracao_nuvem_incompleta: provedor vetorial desconhecido')
+    if config.get('QDRANT_COMPARACAO_EM_MEMORIA', False) and provider!='pgvector':
+        raise ValueError('configuracao_nuvem_incompleta: a comparação Qdrant exige pgvector')
     required=OBRIGATORIOS+(('QDRANT_URL','QDRANT_API_KEY') if provider=='qdrant' else ())
     missing=[k for k in required if not isinstance(config.get(k),str) or not config[k].strip()]
     if missing: raise ValueError('configuracao_nuvem_incompleta: '+', '.join(missing))
@@ -87,22 +90,33 @@ def criar_servico(config,embedding=None,reranker=None,*,carregar_modelos=None):
     observer=ObservadorLangfuse(langfuse)
     modo_filial = config.get('DATABRICKS_FILIAL_MODE', False)
     gold = ContratosDatabricks(config) if 'DATABRICKS_HOST' in config and not modo_filial else None
-    def factory(identity):
-        if modo_filial:
-            perfil = identidade_perfil_demo(identity, identity.get('filial'), config['DATABRICKS_PILOT_WORKSPACE'])
-            return ConversaFilial(ContratosDatabricks(config, filial=perfil['filial']))
+    def documental(identity, somente_regras=False):
         modelo,ranking=carregar_modelos() if carregar_modelos else (embedding,reranker)
+        indice_principal=indice(identity)
+        if config.get('QDRANT_COMPARACAO_EM_MEMORIA',False):
+            from qdrant_client import QdrantClient
+            from fontes.qdrant import IndiceComComparacaoQdrant, IndiceQdrant
+            indice_principal=IndiceComComparacaoQdrant(indice_principal,IndiceQdrant(QdrantClient(':memory:')))
         search=BuscaSemantica(ROOT/'output/pdf/regras_credito_v1.pdf',backend=modelo,
-                             indice=indice(identity),escopo=identity['workspace'],reranker=ranking)
+                             indice=indice_principal,escopo=identity['workspace'],reranker=ranking)
         argumentos={'chave':config['GEMINI_API_KEY'],'gratuito':True}
         if 'GROQ_API_KEY' in config:
             from assistente.groq import GeminiComReserva
             backend=GeminiComReserva(config['GROQ_API_KEY'],**argumentos)
         else:
             backend=Gemini(**argumentos)
+        opcoes={'planilha':None} if somente_regras else {}
         return Conversa(backend=backend,
                         recuperador=search,metodo_busca='hibrida',observador=observer,
-                        contratos_gold=gold if identity['workspace']==config.get('DATABRICKS_PILOT_WORKSPACE') else None)
+                        contratos_gold=gold if identity['workspace']==config.get('DATABRICKS_PILOT_WORKSPACE') else None,
+                        **opcoes)
+    def factory(identity):
+        if modo_filial:
+            perfil = identidade_perfil_demo(identity, identity.get('filial'), config['DATABRICKS_PILOT_WORKSPACE'])
+            criar_regras = (lambda:documental(perfil,somente_regras=True)) if config.get('DATABRICKS_FILIAL_RAG',False) else None
+            return ConversaFilial(ContratosDatabricks(config, filial=perfil['filial']),
+                                  observador=observer,criar_documental=criar_regras)
+        return documental(identity)
     old=config.get('SESSION_SECRET_PREVIOUS')
     return ServicoConversa(store,factory,config['SESSION_SECRET'].encode(),
                            chave_anterior=old.encode() if old is not None else None)

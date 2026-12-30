@@ -29,7 +29,7 @@ def versao_componente():
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-def preparar_componente(destino=None, *, modo_filial=False):
+def preparar_componente(destino=None, *, modo_filial=False, documental_filial=False):
     path=Path(destino) if destino is not None else Path(tempfile.mkdtemp(prefix='friedman-component-'))
     path.mkdir(parents=True,exist_ok=True)
     for name,mime in ASSETS.values():
@@ -47,14 +47,20 @@ def preparar_componente(destino=None, *, modo_filial=False):
                             '<script src="perfil-filial.js" defer></script>\n  <script src="/chat.js" defer></script>', 1)
         (path/ARQUIVOS_PERFIL[1]).write_bytes((STATIC/ARQUIVOS_PERFIL[1]).read_bytes())
         html = re.sub(r'<a\b[^>]*href="/(?:regras\.pdf|dados\.xlsx)"[^>]*>.*?</a>', '', html)
+        sugestoes = ('<button type="button" data-pergunta="Quantos contratos há na minha filial?">'
+                     'Consultar contratos da minha filial</button>')
+        if documental_filial:
+            sugestoes += ('<button type="button" data-pergunta="Como funciona a renegociação?">'
+                          'Entender a renegociação</button>')
         html = re.sub(r'(<div class="sugestoes"[^>]*>).*?(</div>)',
-                      r'\1<button type="button" data-pergunta="Quantos contratos há na minha filial?">'
-                      r'Consultar contratos da minha filial</button>\2', html)
+                      lambda m:m[1]+sugestoes+m[2], html)
         html = html.replace(
             'Materiais disponíveis para as consultas desta demonstração.',
-            'Contratos da filial autorizada, consultados no Databricks.')
+            'Contratos da filial no Databricks e regras gerais de crédito no PDF.' if documental_filial
+            else 'Contratos da filial autorizada, consultados no Databricks.')
         html = html.replace('Friedman · PF e PJ','Friedman · Dados por filial')
-        html = html.replace('Pergunte ao Friedman sobre a carteira ou as regras…','Pergunte sobre os contratos da sua filial…')
+        dica = 'Pergunte sobre sua filial ou as regras de crédito…' if documental_filial else 'Pergunte sobre os contratos da sua filial…'
+        html = html.replace('Pergunte ao Friedman sobre a carteira ou as regras…',dica)
     else:
         for url,(file,mime) in FILES.items():
             uri='data:'+mime+';base64,'+base64.b64encode(file.read_bytes()).decode()

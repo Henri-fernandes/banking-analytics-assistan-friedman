@@ -9,7 +9,8 @@ CHAVES={'trace_id','instante','status','duracao_segundos','chamadas_modelo','fer
         'hash_pdf','hash_planilha','instrucao_sha256','procedimento','parametros_modelo','modelos','passos','uso_modelo','memoria','contexto'}
 NESTED={'modelo','duracao_segundos','ferramenta','evidencia_id','status','metodo','trechos',
         'promptTokenCount','candidatesTokenCount','totalTokenCount','turnos','mensagens','evidencias',
-        'bytes','tokens_estimados','orcamento_tokens_estimados','temperature','maxOutputTokens','reranker_sha256'}
+        'bytes','tokens_estimados','orcamento_tokens_estimados','temperature','maxOutputTokens','reranker_sha256',
+        'provedor_indice','comparacao_qdrant','comuns','principal','qdrant'}
 
 def _limpar(value,allowed):
     if isinstance(value,dict): return {k:_limpar(v,NESTED) for k,v in value.items() if k in allowed}

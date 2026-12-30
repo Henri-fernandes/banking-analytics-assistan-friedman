@@ -38,3 +38,23 @@ class IndiceQdrant:
         self.client.delete(self.colecao,points_selector=models.FilterSelector(filter=models.Filter(must=[
             models.FieldCondition(key='escopo',match=models.MatchValue(value=escopo)),
             models.FieldCondition(key='indice',match=models.MatchValue(value=indice))])),wait=True)
+
+
+class IndiceComComparacaoQdrant:
+    """Serve o ranking principal e mede a concordância com o índice Qdrant."""
+    def __init__(self, principal, comparacao):
+        self.principal = principal
+        self.comparacao = comparacao
+        self.provedor = principal.provedor
+        self.comparacao_qdrant = {}
+
+    def sincronizar(self, trechos, vetores, indice, escopo):
+        self.principal.sincronizar(trechos, vetores, indice, escopo)
+        self.comparacao.sincronizar(trechos, vetores, indice, escopo)
+
+    def buscar(self, vetor, indice, escopo, limite):
+        principal = self.principal.buscar(vetor, indice, escopo, limite)
+        qdrant = self.comparacao.buscar(vetor, indice, escopo, limite)
+        comuns = {i for i, _ in principal} & {i for i, _ in qdrant}
+        self.comparacao_qdrant = {'principal': len(principal), 'qdrant': len(qdrant), 'comuns': len(comuns)}
+        return principal

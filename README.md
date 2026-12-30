@@ -149,12 +149,17 @@ Para rodar os testes locais do adaptador e do fluxo da pergunta com respostas si
 .\.venv\Scripts\python.exe -m unittest discover -s tests -p test_databricks_friedman.py
 ```
 
-O piloto por filial oferece os perfis simulados Paulista e Guaíba. Com `DATABRICKS_FILIAL_MODE`, a pessoa entra com o login já autorizado e escolhe o perfil na interface. A escolha não depende do e-mail. O filtro de leitura, a credencial do Databricks e a chave do histórico incluem a filial. Para consultar outro perfil, troque a filial no seletor. Durante a conversa, o chat só consulta a contagem de contratos do perfil ativo.
+O piloto por filial oferece os perfis simulados Paulista e Guaíba. Com `DATABRICKS_FILIAL_MODE`, a pessoa entra com o login já autorizado e escolhe o perfil na interface. A escolha não depende do e-mail. O filtro de leitura, a credencial do Databricks e a chave do histórico incluem a filial. Para consultar outro perfil, troque a filial no seletor. A contagem consulta a Gold e envia ao Langfuse o status e a duração da operação, sem enviar a contagem, a filial ou a pergunta.
+
+Para habilitar as regras gerais do PDF no mesmo chat, configure `DATABRICKS_FILIAL_RAG = true` em `[friedman]`. O fluxo documental só declara a ferramenta de consulta ao PDF. A configuração `RERANK_ENABLED = true` habilita a reordenação por cross-encoder e pode exigir preparar os pesos pelo painel do administrador. A contagem Databricks pode ser usada enquanto os modelos documentais são preparados.
+
+Com `VECTOR_BACKEND = "pgvector"` e `QDRANT_COMPARACAO_EM_MEMORIA = true`, o Streamlit compara o ranking vetorial do Supabase com uma cópia em memória no Qdrant. O pgvector fornece o ranking usado na resposta. A observação de busca no Langfuse inclui o número de resultados em comum. O Qdrant em memória roda no processo hospedado e reconstrói o índice a partir do documento e dos embeddings. Um cluster gerenciado no Qdrant Cloud tem configuração própria.
 
 Ative o modo somente em uma implantação com `gold.credito.ft_contrato_filial` publicada e com o acesso restrito verificado para cada identidade técnica. Configure os campos conforme [o modelo de segredos](deploy/secrets.example.toml). Para testar o fluxo local com dois perfis e respostas Databricks simuladas:
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -p test_acesso_filial.py
+.\.venv\Scripts\python.exe -m unittest discover -s tests -p test_filial_recuperacao_nuvem.py
 ```
 
 ## Limites da demonstração
